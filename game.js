@@ -5,17 +5,16 @@
   const ctx = canvas.getContext("2d");
 
   const scoreEl = document.getElementById("score");
-  const coinsEl = document.getElementById("coins");
-  const fuelFill = document.getElementById("fuel-fill");
+  const bestEl = document.getElementById("best");
+  const bestMenuEl = document.getElementById("best-menu");
+  const speedEl = document.getElementById("speed");
   const overlay = document.getElementById("overlay");
   const overlayText = document.getElementById("overlay-text");
-  const bestEl = document.getElementById("best");
   const btnStart = document.getElementById("btn-start");
-  const btnGas = document.getElementById("btn-gas");
   const btnBrake = document.getElementById("btn-brake");
+  const nitroFill = document.getElementById("nitro-fill");
 
   let W = 0, H = 0, DPR = 1;
-
   function resize() {
     DPR = Math.min(window.devicePixelRatio || 1, 2);
     W = window.innerWidth;
@@ -27,507 +26,848 @@
   window.addEventListener("resize", resize);
   resize();
 
-  const GROUND_STEP = 14;
-  const GROUND_AMPL = 70;
-  const GROUND_BASE = 0.55;
+  const SEG_LEN = 200;
+  const ROAD_W = 2100;
+  const DRAW_DIST = 220;
+  const CAM_H = 1050;
+  const FOV = 100;
+  const CAM_DEPTH = 1 / Math.tan((FOV / 2) * Math.PI / 180);
+  const PLAYER_Z = CAM_H * CAM_DEPTH;
+  const LANES = [-0.62, 0, 0.62];
+  const MAX_SPEED = 12000;
+  const NITRO_SPEED = 16500;
+  const ACCEL = 3400;
+  const BRAKE_DECEL = 10000;
+  const NITRO_MAX = 100;
+  const CAR_COLORS = ["#c0392b", "#2c6fbb", "#e8e6e3", "#2c3e50", "#f4b942", "#27ae60", "#8e44ad", "#d35400"];
 
-  let terrain = [];
-  let terrainSeed = 0;
-  let terrainBase = 0;
+  let best = parseInt((typeof localStorage !== "undefined" && localStorage.getItem("nitro-rider-best")) || "0", 10);
+  bestEl.textContent = best;
+  bestMenuEl.textContent = best;
 
-  function hash(n) {
-    const s = Math.sin(n * 127.1 + terrainSeed * 311.7) * 43758.5453;
-    return s - Math.floor(s);
+  let segments = [];
+  let cars = [];
+  let nitros = [];
+  let state = "menu";
+  let position = 0;
+  let speed = 0;
+  let playerX = 0;
+  let steer = 0;
+  let score = 0;
+  let combo = 0;
+  let comboTimer = 0;
+  let nitro = 0;
+  let boosting = false;
+  let braking = false;
+  let lastTime = 0;
+  let popups = [];
+  let shake = 0;
+  let startTime = 0;
+  let fogR = 200, fogG = 120, fogB = 60;
+
+  function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+
+  function rrect(x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
   }
 
-  function noise(x) {
-    const i = Math.floor(x);
-    const f = x - i;
-    const u = f * f * (3 - 2 * f);
-    return hash(i) * (1 - u) + hash(i + 1) * u;
+  function easeIn(a, b, t) { return a + (b - a) * t * t; }
+  function easeOut(a, b, t) { return a + (b - a) * (1 - (1 - t) * (1 - t)); }
+  function easeInOut(a, b, t) { return a + (b - a) * (-Math.cos(t * Math.PI) / 2 + 0.5); }
+
+  function lastY() {
+    return segments.length ? segments[segments.length - 1].p2y : 0;
   }
 
-  function groundYAt(worldX) {
-    const t = worldX / GROUND_STEP;
-    const big = noise(t * 0.08) * GROUND_AMPL * 2 - GROUND_AMPL;
-    const small = (noise(t * 1.3 + 40) - 0.5) * 12;
-    const ramp = Math.min(worldX / 400, 1);
-    return H * GROUND_BASE + big * ramp + small;
+  function addSegment(curve, y) {
+    const i = segments.length;
+    segments.push({
+      index: i,
+      curve,
+      p1y: lastY(),
+      p2y: y,
+      clip: 0,
+      spriteSeed: (Math.sin(i * 12.9898) * 43758.5453) % 1
+    });
   }
 
-  function ensureTerrain() {
-    const need = Math.ceil((bike.x + W) / GROUND_STEP) + 10;
-    while (terrainBase + terrain.length < need) {
-      const idx = terrainBase + terrain.length;
-      terrain.push(groundYAt(idx * GROUND_STEP));
+  function addRoad(enter, hold, leave, curve, dy) {
+    const startY = lastY();
+    const endY = startY + dy * SEG_LEN;
+    const total = enter + hold + leave;
+    for (let n = 0; n < enter; n++) addSegment(easeIn(0, curve, n / enter), easeInOut(startY, endY, n / total));
+    for (let n = 0; n < hold; n++) addSegment(curve, easeInOut(startY, endY, (enter + n) / total));
+    for (let n = 0; n < leave; n++) addSegment(easeOut(curve, 0, n / leave), easeInOut(startY, endY, (enter + hold + n) / total));
+  }
+
+  let pieceCount = 0;
+  function generateAhead(uptoIndex) {
+    while (segments.length < uptoIndex) {
+      const r = (Math.sin((pieceCount * 7.31) + 3.7) * 43758.5453) % 1;
+      const pick = Math.abs(r);
+      if (segments.length < 60) {
+        addRoad(10, 40, 10, 0, 0);
+      } else if (pick < 0.3) {
+        addRoad(15, 25 + Math.floor(pick * 200) % 40, 15, 0, (Math.abs(r * 3) - 1) * 20);
+      } else if (pick < 0.65) {
+        const dir = r > 0 ? 1 : -1;
+        addRoad(18, 30 + Math.floor(pick * 500) % 50, 18, dir * (1.6 + Math.abs(r) * 2.4), (Math.abs(r * 7) % 1 - 0.5) * 30);
+      } else {
+        const dir = r > 0 ? 1 : -1;
+        addRoad(14, 16, 14, dir * 2.2, 0);
+        addRoad(14, 16, 14, -dir * 2.2, 0);
+      }
+      pieceCount++;
     }
   }
 
-  const GRAVITY = 2100;
-  const ACCEL = 950;
-  const BRAKE_DECEL = 1200;
-  const MAX_SPEED = 700;
-  const FUEL_MAX = 100;
-  const FUEL_BURN = 3.2;
-  const FLIP_SPIN = 6.5;
+  function findSegment(z) {
+    const idx = clamp(Math.floor(z / SEG_LEN), 0, segments.length - 1);
+    return segments[idx];
+  }
 
-  let bike, coins, particles, clouds;
-  let state = "menu";
-  let distance, coinCount, fuel, best, lastTime;
+  function laneOffset() {
+    return LANES[Math.floor(Math.random() * 3)];
+  }
 
-  best = parseInt(localStorage.getItem("moto-rush-best") || "0", 10);
-  bestEl.textContent = best;
+  function freeSpot(z, gap) {
+    for (const c of cars) if (Math.abs(c.z - z) < gap) return false;
+    for (const n of nitros) if (Math.abs(n.z - z) < gap) return false;
+    return true;
+  }
 
-  function makeWheel(x, y) {
-    return { x, y, vx: 0, vy: 0, r: 16, onGround: false };
+  function respawnCar(c, far) {
+    for (let tries = 0; tries < 12; tries++) {
+      const z = position + (far ? 30000 : 22000) + Math.random() * 30000;
+      const off = laneOffset();
+      if (freeSpot(z, 1400)) {
+        c.z = z;
+        c.offset = off;
+        c.speed = (0.32 + Math.random() * 0.3) * MAX_SPEED;
+        c.color = CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
+        c.truck = Math.random() < 0.18;
+        c.passed = false;
+        return;
+      }
+    }
+    c.z = position + 50000;
+  }
+
+  function spawnNitro() {
+    for (let tries = 0; tries < 12; tries++) {
+      const z = position + 25000 + Math.random() * 30000;
+      if (freeSpot(z, 1200)) {
+        nitros.push({ z, offset: laneOffset(), taken: false });
+        return;
+      }
+    }
   }
 
   function reset() {
-    terrainSeed = Math.random() * 10000;
-    terrain = [];
-    terrainBase = Math.floor((150 - W) / GROUND_STEP) - 5;
-    bike = {
-      x: 150,
-      y: 0,
-      angle: 0,
-      spin: 0,
-      airborne: false,
-      wheels: [],
-      fuel: FUEL_MAX,
-      dead: false
-    };
-    bike.y = groundYAt(bike.x) - 16;
-    bike.wheels = [
-      makeWheel(bike.x - 30, 0),
-      makeWheel(bike.x + 30, 0)
+    segments = [];
+    cars = [];
+    nitros = [];
+    popups = [];
+    pieceCount = 0;
+    position = 0;
+    speed = 0;
+    playerX = 0;
+    steer = 0;
+    score = 0;
+    combo = 0;
+    comboTimer = 0;
+    nitro = 30;
+    boosting = false;
+    braking = false;
+    shake = 0;
+    startTime = performance.now();
+    generateAhead(DRAW_DIST + 100);
+    for (let i = 0; i < 26; i++) {
+      const c = { z: 0, offset: 0, speed: 0, color: "#fff", truck: false, passed: false };
+      respawnCar(c, false);
+      c.z = 9000 + i * 1600 + Math.random() * 900;
+      cars.push(c);
+    }
+    for (let i = 0; i < 4; i++) spawnNitro();
+  }
+
+  function project(p, camX, camY, camZ) {
+    const cz = p.z - camZ;
+    const scale = CAM_DEPTH / cz;
+    p.scale = scale;
+    p.sx = W / 2 + scale * (p.wx - camX) * W / 2;
+    p.sy = H / 2 - scale * (p.wy - camY) * W / 2;
+    p.sw = scale * ROAD_W * W / 2;
+  }
+
+  function dayPhase() {
+    return ((performance.now() - startTime) / 60000) % 1;
+  }
+
+  function palette(ph) {
+    const keys = [
+      { sky1: [40, 90, 190], sky2: [160, 205, 240], grass: [70, 150, 70], fog: [170, 205, 235], dark: 0, sun: 1 },
+      { sky1: [35, 40, 110], sky2: [240, 130, 70], grass: [55, 95, 60], fog: [230, 140, 90], dark: 0.35, sun: 1 },
+      { sky1: [6, 8, 24], sky2: [24, 30, 66], grass: [16, 40, 26], fog: [18, 24, 50], dark: 1, sun: 0 },
+      { sky1: [50, 45, 110], sky2: [250, 160, 110], grass: [50, 100, 60], fog: [200, 150, 130], dark: 0.4, sun: 1 }
     ];
-    placeWheels();
-    ensureTerrain();
-    coins = [];
-    particles = [];
-    clouds = [];
-    for (let i = 0; i < 6; i++) {
-      clouds.push({ x: Math.random() * W * 1.5, y: 40 + Math.random() * 120, s: 0.5 + Math.random() * 0.8 });
-    }
-    distance = 0;
-    coinCount = 0;
-    fuel = FUEL_MAX;
-    nextCoinX = 600;
+    const t = ph * 4;
+    const i = Math.floor(t) % 4;
+    const j = (i + 1) % 4;
+    const f = t - Math.floor(t);
+    const mix = (a, b) => [lerp(a[0], b[0], f), lerp(a[1], b[1], f), lerp(a[2], b[2], f)];
+    const rgb = v => `rgb(${v[0] | 0},${v[1] | 0},${v[2] | 0})`;
+    const out = {
+      sky1: mix(keys[i].sky1, keys[j].sky1),
+      sky2: mix(keys[i].sky2, keys[j].sky2),
+      grass: mix(keys[i].grass, keys[j].grass),
+      fog: mix(keys[i].fog, keys[j].fog),
+      dark: lerp(keys[i].dark, keys[j].dark, f),
+      sun: lerp(keys[i].sun, keys[j].sun, f)
+    };
+    out.sky1s = rgb(out.sky1);
+    out.sky2s = rgb(out.sky2);
+    out.grassS = rgb(out.grass);
+    out.grass2S = rgb([out.grass[0] * 0.85, out.grass[1] * 0.85, out.grass[2] * 0.85]);
+    out.fogS = rgb(out.fog);
+    fogR = out.fog[0]; fogG = out.fog[1]; fogB = out.fog[2];
+    return out;
   }
 
-  let nextCoinX = 600;
-
-  function spawnCoins() {
-    while (nextCoinX < bike.x + W + 200) {
-      const n = 3 + Math.floor(Math.random() * 4);
-      const gap = 46;
-      const startX = nextCoinX;
-      for (let i = 0; i < n; i++) {
-        coins.push({ x: startX + i * gap, y: groundYAt(startX + i * gap) - 60 - Math.sin(i / n * Math.PI) * 40, taken: false });
-      }
-      nextCoinX = startX + n * gap + 400 + Math.random() * 600;
-    }
-  }
-
-  function placeWheels() {
-    const rear = bike.wheels[0];
-    const front = bike.wheels[1];
-    const c = Math.cos(bike.angle), s = Math.sin(bike.angle);
-    rear.x = bike.x - 30 * c;
-    rear.y = bike.y - 30 * s;
-    front.x = bike.x + 30 * c;
-    front.y = bike.y + 30 * s;
-  }
-
-  const input = { gas: false, brake: false };
-
-  function bindHold(el, key) {
-    const on = e => { e.preventDefault(); input[key] = true; };
-    const off = e => { e.preventDefault(); input[key] = false; };
-    el.addEventListener("pointerdown", on);
-    el.addEventListener("pointerup", off);
-    el.addEventListener("pointercancel", off);
-    el.addEventListener("pointerleave", off);
-  }
-  bindHold(btnGas, "gas");
-  bindHold(btnBrake, "brake");
-
-  window.addEventListener("keydown", e => {
-    if (e.key === "ArrowRight" || e.key === "d") input.gas = true;
-    if (e.key === "ArrowLeft" || e.key === "a") input.brake = true;
-    if (e.key === " " && state !== "play") startGame();
-  });
-  window.addEventListener("keyup", e => {
-    if (e.key === "ArrowRight" || e.key === "d") input.gas = false;
-    if (e.key === "ArrowLeft" || e.key === "a") input.brake = false;
-  });
-
-  btnStart.addEventListener("click", startGame);
-
-  function startGame() {
-    reset();
-    state = "play";
-    overlay.classList.remove("visible");
-    lastTime = performance.now();
-    requestAnimationFrame(loop);
-  }
-
-  function endGame() {
-    state = "over";
-    bike.dead = true;
-    if (distance > best) {
-      best = Math.floor(distance);
-      localStorage.setItem("moto-rush-best", String(best));
-      bestEl.textContent = best;
-    }
-    overlayText.textContent = `You rode ${Math.floor(distance)} m and grabbed ${coinCount} coins.`;
-    overlay.classList.add("visible");
-  }
-
-  function speed() {
-    return bike.wheels[0].vx;
-  }
+  let pal = null;
 
   function update(dt) {
     if (state !== "play") return;
 
-    ensureTerrain();
-    spawnCoins();
+    generateAhead(Math.floor((position + DRAW_DIST * SEG_LEN * 2) / SEG_LEN) + 200);
 
-    const rear = bike.wheels[0];
-    const front = bike.wheels[1];
-
-    const wasAir = bike.airborne;
-
-    if (input.gas && fuel > 0) {
-      rear.vx += ACCEL * dt;
-      fuel -= FUEL_BURN * dt;
-      if (Math.random() < 0.5) spawnExhaust();
-    }
-    if (input.brake && !wasAir) {
-      rear.vx -= BRAKE_DECEL * dt;
-    }
-    if (fuel <= 0) {
-      rear.vx -= 300 * dt;
-    }
-    rear.vx = Math.max(-150, Math.min(MAX_SPEED, rear.vx));
-
-    if (wasAir) {
-      if (input.brake) bike.spin -= FLIP_SPIN * dt;
-      if (input.gas) bike.spin += FLIP_SPIN * dt;
-      rear.vy += GRAVITY * dt;
-      front.vy += GRAVITY * dt;
-    }
-
-    bike.x += rear.vx * dt;
-    bike.y += rear.vy * dt;
-    bike.angle += bike.spin * dt;
-
-    placeWheels();
-
-    for (const w of bike.wheels) {
-      const gy = groundYAt(w.x);
-      if (w.y > gy - w.r) {
-        w.y = gy - w.r;
-        if (w.vy > 0) {
-          w.vy *= -0.12;
-          if (w.vy < -60) spawnDust(w.x, gy);
-        }
-        if (Math.abs(w.vy) < 20) w.vy = 0;
-        w.onGround = true;
-      } else {
-        w.onGround = false;
-      }
-    }
-
-    const bothGround = rear.onGround && front.onGround;
-    if (bothGround) {
-      const gyR = groundYAt(rear.x) - rear.r;
-      const gyF = groundYAt(front.x) - front.r;
-      const targetAngle = Math.atan2(gyF - gyR, 60);
-      bike.y = (gyR + gyF) / 2;
-      const diff = targetAngle - bike.angle;
-      bike.angle += diff * Math.min(1, dt * 12);
-      bike.spin *= Math.max(0, 1 - dt * 8);
-      const slopeVy = rear.vx * (gyF - gyR) / 60;
-      rear.vy = front.vy = Math.max(-350, Math.min(500, slopeVy));
+    const speedCap = boosting && nitro > 0 ? NITRO_SPEED : MAX_SPEED;
+    if (braking) {
+      speed -= BRAKE_DECEL * dt;
     } else {
-      rear.vy = front.vy = Math.max(rear.vy, front.vy);
-      if (rear.onGround || front.onGround) {
-        const gyR = groundYAt(rear.x) - rear.r;
-        const gyF = groundYAt(front.x) - front.r;
-        const spanSlope = Math.atan2(gyF - gyR, 60);
-        let d = spanSlope - bike.angle;
-        d = ((d + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-        bike.angle += d * Math.min(1, dt * 10);
-        bike.spin *= Math.max(0, 1 - dt * 4);
+      speed += ACCEL * dt;
+    }
+    if (boosting && nitro > 0) {
+      nitro -= 14 * dt;
+      shake = Math.max(shake, 2.5);
+    } else {
+      nitro = Math.min(NITRO_MAX, nitro + 0.4 * dt);
+    }
+    speed = clamp(speed, 0, speedCap);
+
+    const seg = findSegment(position + PLAYER_Z);
+    const speedFrac = speed / MAX_SPEED;
+
+    playerX += steer * dt * 2.6 * (0.25 + speedFrac);
+    playerX -= seg.curve * speedFrac * dt * 0.3;
+    playerX = clamp(playerX, -1.05, 1.05);
+
+    const offRoad = Math.abs(playerX) > 0.86;
+    if (offRoad) {
+      speed = Math.max(speed - 6500 * dt, MAX_SPEED * 0.25);
+      shake = Math.max(shake, 3);
+    }
+
+    position += speed * dt;
+    score += speed * dt * 0.012;
+
+    if (comboTimer > 0) {
+      comboTimer -= dt;
+      if (comboTimer <= 0) combo = 0;
+    }
+
+    for (let i = popups.length - 1; i >= 0; i--) {
+      popups[i].life -= dt;
+      popups[i].y -= 40 * dt;
+      if (popups[i].life <= 0) popups.splice(i, 1);
+    }
+
+    for (const c of cars) {
+      c.z += c.speed * dt;
+      const rel = c.z - (position + PLAYER_Z);
+      if (!c.passed && rel < 0) {
+        c.passed = true;
+        const gap = Math.abs(playerX - c.offset);
+        if (gap < 0.5 && speed > MAX_SPEED * 0.5) {
+          combo = Math.min(combo + 1, 5);
+          comboTimer = 3;
+          nearMissCount++;
+          const bonus = Math.round(100 * combo * (1.5 - gap));
+          score += bonus;
+          popups.push({ x: W / 2, y: H * 0.42, text: combo > 1 ? `NEAR MISS x${combo} +${bonus}` : `NEAR MISS +${bonus}`, life: 1.2 });
+        } else {
+          if (comboTimer > 0 && combo > 0) { combo = 0; }
+        }
+      }
+      if (rel < -4000 || rel > 80000) respawnCar(c, true);
+      if (rel < 350 && rel > -250) {
+        if (Math.abs(playerX - c.offset) < (c.truck ? 0.36 : 0.27)) {
+          crash();
+          return;
+        }
       }
     }
 
-    const justLanded = bothGround && wasAir;
-    bike.airborne = !bothGround;
+    for (let i = nitros.length - 1; i >= 0; i--) {
+      const n = nitros[i];
+      const rel = n.z - (position + PLAYER_Z);
+      if (rel < 400 && rel > -250 && Math.abs(playerX - n.offset) < 0.33) {
+        nitros.splice(i, 1);
+        nitro = NITRO_MAX;
+        popups.push({ x: W / 2, y: H * 0.42, text: "NITRO FULL! HOLD NITRO", life: 1.5 });
+        continue;
+      }
+      if (rel < -2000) nitros.splice(i, 1);
+    }
+    if (nitros.length < 4 && Math.random() < dt * 0.5) spawnNitro();
 
-    if (justLanded) {
-      const gyR = groundYAt(rear.x) - rear.r;
-      const gyF = groundYAt(front.x) - front.r;
-      const slopeAngle = Math.atan2(gyF - gyR, 60);
-      let diff = bike.angle - slopeAngle;
-      diff = ((diff + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-      if (Math.abs(diff) > 1.25) {
-        spawnDust(bike.x, bike.y + 16);
-        endGame();
-        return;
+    shake = Math.max(0, shake - dt * 8);
+
+    speedEl.textContent = Math.round(speed / MAX_SPEED * 210);
+    scoreEl.textContent = Math.floor(score);
+    nitroFill.style.width = Math.max(0, nitro / NITRO_MAX * 100) + "%";
+  }
+
+  function crash() {
+    state = "over";
+    shake = 14;
+    playCrash();
+    if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(250);
+    if (score > best) {
+      best = Math.floor(score);
+      try { localStorage.setItem("nitro-rider-best", String(best)); } catch (e) {}
+      bestEl.textContent = best;
+      bestMenuEl.textContent = best;
+    }
+    const kmh = Math.round(speed / MAX_SPEED * 210);
+    overlayText.textContent = `Crashed at ${kmh} km/h! Score: ${Math.floor(score)} · Near misses: ${nearMissCount}`;
+    overlay.classList.add("visible");
+  }
+
+  let nearMissCount = 0;
+
+  function renderSky(ph) {
+    const g = ctx.createLinearGradient(0, 0, 0, H * 0.62);
+    g.addColorStop(0, pal.sky1s);
+    g.addColorStop(1, pal.sky2s);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H * 0.62);
+
+    if (pal.dark > 0.55) {
+      ctx.fillStyle = `rgba(255,255,255,${(pal.dark - 0.55) * 1.4})`;
+      for (let i = 0; i < 40; i++) {
+        const sx = ((Math.sin(i * 78.233) * 43758.5453) % 1) * W;
+        const sy = ((Math.sin(i * 93.989) * 43758.5453) % 1) * H * 0.4;
+        ctx.fillRect(Math.abs(sx), Math.abs(sy), 2, 2);
       }
     }
 
-    for (const c of coins) {
-      if (!c.taken && Math.abs(c.x - bike.x) < 40 && Math.abs(c.y - bike.y) < 55) {
-        c.taken = true;
-        coinCount++;
-        spawnSparkle(c.x, c.y);
+    const sunT = (ph + 0.25) % 1;
+    const sunX = W * 0.5 + Math.sin(sunT * Math.PI * 2) * W * 0.4;
+    const sunY = H * 0.5 - Math.abs(Math.sin(sunT * Math.PI)) * H * 0.36;
+    const isMoon = pal.dark > 0.5;
+    ctx.fillStyle = isMoon ? "rgba(230,235,255,0.95)" : "rgba(255,215,120,0.95)";
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, isMoon ? 26 : 44, 0, Math.PI * 2);
+    ctx.fill();
+    if (!isMoon) {
+      ctx.fillStyle = "rgba(255,200,100,0.2)";
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 70, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const hy = H * 0.5;
+    ctx.fillStyle = pal.dark > 0.5 ? "rgba(10,14,30,0.9)" : "rgba(45,70,80,0.85)";
+    for (let layer = 0; layer < 2; layer++) {
+      ctx.beginPath();
+      ctx.moveTo(0, hy + 10 + layer * 14);
+      const off = (position * 0.00002 * (layer + 1) * 40) % (W + 200);
+      for (let x = -100; x <= W + 100; x += 60) {
+        const n = Math.abs((Math.sin((x + off) * 0.008 + layer * 3) * 43758.5) % 1);
+        ctx.lineTo(x, hy - 30 - n * (70 - layer * 30) - layer * 10);
       }
-    }
-
-    distance = Math.max(distance, bike.x / 10);
-
-    fuelFill.style.width = Math.max(0, fuel / FUEL_MAX * 100) + "%";
-    scoreEl.textContent = Math.floor(distance);
-    coinsEl.textContent = coinCount;
-
-    if (fuel <= 0 && Math.abs(rear.vx) < 15) endGame();
-
-    updateParticles(dt);
-
-    for (const cl of clouds) {
-      cl.x -= speed() * dt * 0.06 * cl.s;
-      if (cl.x < -150) cl.x = W + 100 + Math.random() * 200;
-    }
-  }
-
-  function spawnExhaust() {
-    particles.push({
-      x: bike.x - 34 * Math.cos(bike.angle),
-      y: bike.y + 10,
-      vx: -speed() * 0.3 - 40,
-      vy: -20 - Math.random() * 30,
-      life: 0.5,
-      max: 0.5,
-      r: 4 + Math.random() * 4,
-      color: "120,120,130"
-    });
-  }
-
-  function spawnDust(x, y) {
-    for (let i = 0; i < 6; i++) {
-      particles.push({
-        x, y,
-        vx: -40 - Math.random() * 80,
-        vy: -60 - Math.random() * 90,
-        life: 0.6,
-        max: 0.6,
-        r: 3 + Math.random() * 5,
-        color: "180,160,130"
-      });
-    }
-  }
-
-  function spawnSparkle(x, y) {
-    for (let i = 0; i < 8; i++) {
-      const a = Math.random() * Math.PI * 2;
-      particles.push({
-        x, y,
-        vx: Math.cos(a) * 120,
-        vy: Math.sin(a) * 120,
-        life: 0.4,
-        max: 0.4,
-        r: 2 + Math.random() * 3,
-        color: "255,210,74"
-      });
-    }
-  }
-
-  function updateParticles(dt) {
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
-      p.life -= dt;
-      if (p.life <= 0) { particles.splice(i, 1); continue; }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 300 * dt;
-    }
-  }
-
-  function draw() {
-    const camX = bike.x - W * 0.3;
-    const camY = Math.min(bike.y - H * 0.45, H * 0.1);
-
-    const sky = ctx.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, "#2b2d5e");
-    sky.addColorStop(0.6, "#6a4c93");
-    sky.addColorStop(1, "#e08e45");
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, W, H);
-
-    ctx.fillStyle = "rgba(255,255,255,0.12)";
-    for (const cl of clouds) {
-      ctx.beginPath();
-      ctx.ellipse(cl.x, cl.y, 60 * cl.s, 18 * cl.s, 0, 0, Math.PI * 2);
-      ctx.ellipse(cl.x + 40 * cl.s, cl.y + 6, 45 * cl.s, 14 * cl.s, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const sunX = W * 0.75, sunY = H * 0.2;
-    ctx.fillStyle = "rgba(255,210,74,0.9)";
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, 46, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "rgba(30,25,60,0.55)";
-    ctx.beginPath();
-    ctx.moveTo(0, H);
-    for (let sx = 0; sx <= W; sx += 30) {
-      const wx = camX * 0.4 + sx;
-      ctx.lineTo(sx, groundYAt(wx) - 130 + Math.sin(wx * 0.004) * 40);
-    }
-    ctx.lineTo(W, H);
-    ctx.fill();
-
-    drawTerrain(camX, camY);
-    drawCoins(camX);
-    drawParticles();
-    if (state === "play" || state === "over") drawBike();
-  }
-
-  function drawTerrain(camX, camY) {
-    const terrainStart = Math.max(terrainBase, Math.floor(camX / GROUND_STEP));
-    const end = Math.min(terrainBase + terrain.length, terrainStart + Math.ceil(W / GROUND_STEP) + 2);
-
-    ctx.beginPath();
-    ctx.moveTo(terrainStart * GROUND_STEP, H + camY + 20);
-    for (let i = terrainStart; i < end; i++) {
-      ctx.lineTo(i * GROUND_STEP, terrain[i - terrainBase]);
-    }
-    ctx.lineTo(end * GROUND_STEP, H + camY + 20);
-    ctx.closePath();
-
-    const grad = ctx.createLinearGradient(0, H * 0.3, 0, H);
-    grad.addColorStop(0, "#8a5a44");
-    grad.addColorStop(1, "#4a3140");
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    ctx.strokeStyle = "#6ee86e";
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    for (let i = terrainStart; i < end; i++) {
-      const x = i * GROUND_STEP;
-      if (i === terrainStart) ctx.moveTo(x, terrain[i - terrainBase]);
-      else ctx.lineTo(x, terrain[i - terrainBase]);
-    }
-    ctx.stroke();
-  }
-
-  function drawCoins(camX) {
-    for (const c of coins) {
-      if (c.taken || c.x < camX - 50 || c.x > camX + W + 50) continue;
-      const bob = Math.sin(performance.now() / 300 + c.x) * 4;
-      ctx.fillStyle = "#ffd24a";
-      ctx.beginPath();
-      ctx.arc(c.x, c.y + bob, 11, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#b3891e";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-  }
-
-  function drawParticles() {
-    for (const p of particles) {
-      ctx.fillStyle = `rgba(${p.color},${p.life / p.max * 0.8})`;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.lineTo(W, hy + 10 + layer * 14);
+      ctx.closePath();
       ctx.fill();
     }
   }
 
-  function drawBike() {
-    for (const w of bike.wheels) {
-      ctx.fillStyle = "#1a1a1a";
+  function drawCar(x, y, w, h, color, dark, truck, headlights) {
+    const bodyH = h * (truck ? 0.62 : 0.52);
+    ctx.fillStyle = color;
+    ctx.fillRect(x - w / 2, y - bodyH, w, bodyH);
+    if (!truck) {
+      ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2);
+      ctx.moveTo(x - w * 0.42, y - bodyH);
+      ctx.lineTo(x - w * 0.3, y - bodyH - h * 0.42);
+      ctx.lineTo(x + w * 0.3, y - bodyH - h * 0.42);
+      ctx.lineTo(x + w * 0.42, y - bodyH);
+      ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = "#555";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.save();
-      ctx.translate(w.x, w.y);
-      ctx.rotate(bike.x / w.r);
-      ctx.strokeStyle = "#888";
-      ctx.beginPath();
-      ctx.moveTo(-w.r + 4, 0);
-      ctx.lineTo(w.r - 4, 0);
-      ctx.stroke();
-      ctx.restore();
+      ctx.fillStyle = `rgba(20,26,40,${0.9 - dark * 0.5})`;
+      ctx.fillRect(x - w * 0.26, y - bodyH - h * 0.38, w * 0.52, h * 0.3);
+    } else {
+      ctx.fillStyle = `rgba(20,26,40,0.85)`;
+      ctx.fillRect(x - w * 0.36, y - h * 0.92, w * 0.72, h * 0.3);
+      ctx.fillStyle = color;
+      ctx.fillRect(x - w / 2, y - h * 0.62, w, h * 0.3);
     }
+    ctx.fillStyle = "rgba(0,0,0,0.85)";
+    ctx.fillRect(x - w * 0.52, y - h * 0.22, w * 0.18, h * 0.22);
+    ctx.fillRect(x + w * 0.34, y - h * 0.22, w * 0.18, h * 0.22);
+    ctx.fillStyle = dark > 0.4 ? "rgba(255,120,80,0.95)" : "rgba(220,60,50,0.9)";
+    const tlw = w * 0.16, tlh = h * 0.09;
+    ctx.fillRect(x - w * 0.48, y - bodyH * 0.8, tlw, tlh);
+    ctx.fillRect(x + w * 0.32, y - bodyH * 0.8, tlw, tlh);
+    if (headlights) {
+      ctx.fillStyle = "rgba(255,240,180,0.28)";
+      ctx.beginPath();
+      ctx.moveTo(x - w * 0.5, y);
+      ctx.lineTo(x + w * 0.5, y);
+      ctx.lineTo(x + w * 1.6, y + h * 1.4);
+      ctx.lineTo(x - w * 1.6, y + h * 1.4);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  function drawPlayerBike(dt) {
+    const cx = W / 2;
+    const baseY = H * 0.97;
+    const s = H / 480;
+    const lean = steer * clamp(speed / MAX_SPEED, 0, 1) * 0.35;
 
     ctx.save();
-    ctx.translate(bike.x, bike.y);
-    ctx.rotate(bike.angle);
+    ctx.translate(cx, baseY);
+    ctx.rotate(lean);
+    ctx.translate(0, -Math.abs(lean) * 40 * s);
 
-    ctx.strokeStyle = "#c0c8d8";
-    ctx.lineWidth = 5;
-    ctx.lineCap = "round";
+    ctx.fillStyle = "#0c0d12";
     ctx.beginPath();
-    ctx.moveTo(-30, 0);
-    ctx.lineTo(-8, -18);
-    ctx.lineTo(22, -18);
-    ctx.lineTo(30, 0);
-    ctx.stroke();
-
-    ctx.strokeStyle = "#e0455a";
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(-8, -18);
-    ctx.lineTo(10, -30);
-    ctx.lineTo(24, -26);
-    ctx.stroke();
-
-    ctx.fillStyle = "#e0455a";
-    ctx.fillRect(-20, -30, 18, 12);
-
-    ctx.fillStyle = "#222";
-    ctx.fillRect(16, -34, 12, 6);
-
-    ctx.strokeStyle = "#aab";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(-30, 0);
-    ctx.lineTo(-8, -18);
-    ctx.moveTo(30, 0);
-    ctx.lineTo(22, -18);
-    ctx.stroke();
-
-    ctx.fillStyle = "#333";
-    ctx.beginPath();
-    ctx.arc(-4, -26, 6, 0, Math.PI * 2);
+    ctx.ellipse(0, -26 * s, 34 * s, 30 * s, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "#ffd24a";
+
+    ctx.fillStyle = "#1a1c24";
     ctx.beginPath();
-    ctx.arc(-4, -26, 3, 0, Math.PI * 2);
+    ctx.ellipse(0, -30 * s, 24 * s, 20 * s, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    ctx.fillStyle = "#b3202e";
+    rrect(-20 * s, -74 * s, 40 * s, 34 * s, 8 * s);
+    ctx.fill();
+
+    ctx.fillStyle = braking ? "#ff4a3a" : "#8a121e";
+    rrect(-11 * s, -66 * s, 22 * s, 10 * s, 4 * s);
+    ctx.fill();
+
+    ctx.fillStyle = "#16181f";
+    rrect(-16 * s, -128 * s, 32 * s, 58 * s, 12 * s);
+    ctx.fill();
+
+    ctx.fillStyle = "#23262f";
+    rrect(-13 * s, -166 * s, 26 * s, 42 * s, 10 * s);
+    ctx.fill();
+
+    ctx.fillStyle = "#e8e9ee";
+    ctx.beginPath();
+    ctx.arc(0, -176 * s, 15 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#c22030";
+    ctx.fillRect(-15 * s, -179 * s, 30 * s, 5 * s);
+
+    ctx.strokeStyle = "#2a2d36";
+    ctx.lineWidth = 6 * s;
+    ctx.beginPath();
+    ctx.moveTo(-14 * s, -150 * s);
+    ctx.quadraticCurveTo(-46 * s, -168 * s, -58 * s, -158 * s);
+    ctx.moveTo(14 * s, -150 * s);
+    ctx.quadraticCurveTo(46 * s, -168 * s, 58 * s, -158 * s);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#3a3e48";
+    ctx.lineWidth = 4 * s;
+    ctx.beginPath();
+    ctx.moveTo(-58 * s, -158 * s);
+    ctx.lineTo(-54 * s, -176 * s);
+    ctx.moveTo(58 * s, -158 * s);
+    ctx.lineTo(54 * s, -176 * s);
+    ctx.stroke();
+
+    if (pal.dark > 0.35 || braking) {
+      const beam = ctx.createLinearGradient(0, -60 * s, 0, -220 * s);
+      beam.addColorStop(0, "rgba(255,235,170,0.25)");
+      beam.addColorStop(1, "rgba(255,235,170,0)");
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(-30 * s, -60 * s);
+      ctx.lineTo(30 * s, -60 * s);
+      ctx.lineTo(90 * s, -230 * s);
+      ctx.lineTo(-90 * s, -230 * s);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    if (boosting && nitro > 0) {
+      for (const ex of [-14, 14]) {
+        const fl = 30 + Math.random() * 40;
+        const grad = ctx.createLinearGradient(ex * s, -50 * s, ex * s, -50 * s + fl * s);
+        grad.addColorStop(0, "rgba(120,200,255,0.95)");
+        grad.addColorStop(0.5, "rgba(90,120,255,0.6)");
+        grad.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo((ex - 7) * s, -48 * s);
+        ctx.lineTo((ex + 7) * s, -48 * s);
+        ctx.lineTo(ex * s, (-48 + fl) * s);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function render(dt) {
+    pal = palette(dayPhase());
+    const ph = dayPhase();
+
+    ctx.save();
+    if (shake > 0.3) {
+      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    }
+
+    renderSky(ph);
+
+    const baseIdx = Math.floor(position / SEG_LEN);
+    const basePct = (position % SEG_LEN) / SEG_LEN;
+    const camY = CAM_H + lerp(findSegment(position + PLAYER_Z).p1y, findSegment(position + PLAYER_Z).p2y, basePct);
+
+    let maxY = H;
+    let x = 0;
+    let dx = -(segments[baseIdx].curve * basePct);
+
+    const carsBySeg = new Map();
+    for (const c of cars) {
+      const idx = Math.floor(c.z / SEG_LEN);
+      if (idx >= baseIdx && idx < baseIdx + DRAW_DIST) {
+        if (!carsBySeg.has(idx)) carsBySeg.set(idx, []);
+        carsBySeg.get(idx).push(c);
+      }
+    }
+    const nitrosBySeg = new Map();
+    for (const n of nitros) {
+      const idx = Math.floor(n.z / SEG_LEN);
+      if (idx >= baseIdx && idx < baseIdx + DRAW_DIST) {
+        if (!nitrosBySeg.has(idx)) nitrosBySeg.set(idx, []);
+        nitrosBySeg.get(idx).push(n);
+      }
+    }
+
+    for (let n = 0; n < DRAW_DIST; n++) {
+      const seg = segments[baseIdx + n];
+      if (!seg) break;
+      seg.clip = maxY;
+
+      const camX = playerX * ROAD_W - x;
+      const p1 = { z: seg.index * SEG_LEN, wx: 0, wy: seg.p1y };
+      const p2 = { z: (seg.index + 1) * SEG_LEN, wx: 0, wy: seg.p2y };
+      project(p1, camX, camY, position);
+      project(p2, camX, camY, position);
+
+      x += dx;
+      dx += seg.curve;
+
+      const fog = Math.pow(1 - Math.exp(-Math.pow(n / DRAW_DIST * 3.5, 2)), 1);
+
+      if (p1.z - position < CAM_DEPTH * 40 || p2.sy >= maxY) {
+        continue;
+      }
+
+      const alt = Math.floor(seg.index / 3) % 2;
+      const grassW = W * 2;
+
+      ctx.fillStyle = alt ? pal.grassS : pal.grass2S;
+      ctx.fillRect(0, p2.sy, W, p1.sy - p2.sy + 1);
+
+      const r1 = p1.sw / 6, r2 = p2.sw / 6;
+      ctx.fillStyle = alt ? "#b03434" : "#d8d8d8";
+      ctx.beginPath();
+      ctx.moveTo(p1.sx - p1.sw - r1, p1.sy);
+      ctx.lineTo(p1.sx - p1.sw, p1.sy);
+      ctx.lineTo(p2.sx - p2.sw, p2.sy);
+      ctx.lineTo(p2.sx - p2.sw - r2, p2.sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(p1.sx + p1.sw + r1, p1.sy);
+      ctx.lineTo(p1.sx + p1.sw, p1.sy);
+      ctx.lineTo(p2.sx + p2.sw, p2.sy);
+      ctx.lineTo(p2.sx + p2.sw + r2, p2.sy);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = alt ? "#2e3038" : "#33363f";
+      ctx.beginPath();
+      ctx.moveTo(p1.sx - p1.sw, p1.sy);
+      ctx.lineTo(p1.sx + p1.sw, p1.sy);
+      ctx.lineTo(p2.sx + p2.sw, p2.sy);
+      ctx.lineTo(p2.sx - p2.sw, p2.sy);
+      ctx.closePath();
+      ctx.fill();
+
+      const l1 = p1.sw / 24, l2 = p2.sw / 24;
+      ctx.fillStyle = alt ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.1)";
+      for (const lane of [-1 / 3, 1 / 3]) {
+        ctx.beginPath();
+        ctx.moveTo(p1.sx + lane * p1.sw - l1, p1.sy);
+        ctx.lineTo(p1.sx + lane * p1.sw + l1, p1.sy);
+        ctx.lineTo(p2.sx + lane * p2.sw + l2, p2.sy);
+        ctx.lineTo(p2.sx + lane * p2.sw - l2, p2.sy);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      if (Math.abs(fog) > 0.01) {
+        ctx.fillStyle = `rgba(${fogR | 0},${fogG | 0},${fogB | 0},${clamp(fog, 0, 1)})`;
+        ctx.fillRect(0, p2.sy, W, p1.sy - p2.sy + 1);
+      }
+
+      maxY = p2.sy;
+    }
+
+    const dark = pal.dark;
+
+    for (let n = DRAW_DIST - 1; n >= 0; n--) {
+      const idx = baseIdx + n;
+      const seg = segments[idx];
+      if (!seg) continue;
+      const pct = 0;
+      const gy = idx * SEG_LEN;
+      const p1 = { z: gy, wx: 0, wy: seg.p1y };
+      project(p1, playerX * ROAD_W, camY, position);
+      if (p1.z - position < CAM_DEPTH * 40) continue;
+      const scale = p1.scale;
+      if (!scale || scale <= 0) continue;
+
+      const seed = Math.abs(seg.spriteSeed);
+      if (idx % 9 === 0) {
+        const px = p1.sx - p1.sw * 1.25;
+        const pw = scale * W * 22;
+        if (pw > 1 && p1.sy < seg.clip + 4) {
+          ctx.fillStyle = "#8a8f99";
+          ctx.fillRect(px - pw / 2, p1.sy - pw * 7, pw, pw * 7);
+          ctx.fillStyle = dark > 0.4 ? "rgba(255,230,150,0.9)" : "#b8bdc7";
+          ctx.fillRect(px - pw * 1.6, p1.sy - pw * 7.4, pw * 3.2, pw * 0.8);
+        }
+      }
+      if (seed > 0.45) {
+        const side = seed > 0.72 ? 1 : -1;
+        const tx = p1.sx + side * p1.sw * (1.6 + (seed - 0.45) * 2);
+        const tw = scale * W * (26 + seed * 30);
+        if (tw > 2 && p1.sy < seg.clip + 4) {
+          const th = tw * 2.4;
+          ctx.fillStyle = "#4a3524";
+          ctx.fillRect(tx - tw * 0.12, p1.sy - th * 0.3, tw * 0.24, th * 0.3);
+          const leaf = dark > 0.5 ? `rgba(${18 + 10 * (1 - dark)},${52 + 20 * (1 - dark)},${26 + 10 * (1 - dark)},1)` : "#2d6b34";
+          ctx.fillStyle = leaf;
+          ctx.beginPath();
+          ctx.moveTo(tx, p1.sy - th);
+          ctx.lineTo(tx - tw * 0.55, p1.sy - th * 0.34);
+          ctx.lineTo(tx + tw * 0.55, p1.sy - th * 0.34);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      const carList = carsBySeg.get(idx);
+      if (carList) {
+        for (const c of carList) {
+          const cw = scale * W * (c.truck ? 150 : 108) * 0.5;
+          const cx = p1.sx + c.offset * p1.sw;
+          if (cw > 1.5 && cx > -cw * 2 && cx < W + cw * 2) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, W, Math.max(seg.clip, 0));
+            ctx.clip();
+            drawCar(cx, p1.sy, cw, cw * 1.5, c.color, dark, c.truck, dark > 0.45);
+            ctx.restore();
+          }
+        }
+      }
+
+      const nList = nitrosBySeg.get(idx);
+      if (nList) {
+        for (const nit of nList) {
+          const nw = scale * W * 55;
+          const nx = p1.sx + nit.offset * p1.sw;
+          if (nw > 1.5 && p1.sy < seg.clip + 4) {
+            const nh = nw * 1.7;
+            const glow = 0.6 + Math.sin(performance.now() / 120) * 0.3;
+            ctx.fillStyle = `rgba(80,200,255,${0.25 * glow})`;
+            ctx.beginPath();
+            ctx.arc(nx, p1.sy - nh / 2, nw * 1.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#38b6ff";
+            rrect(nx - nw * 0.3, p1.sy - nh, nw * 0.6, nh, nw * 0.18);
+            ctx.fill();
+            ctx.fillStyle = "#dff4ff";
+            ctx.fillRect(nx - nw * 0.3, p1.sy - nh * 0.72, nw * 0.6, nh * 0.14);
+            ctx.fillStyle = "#1a2c38";
+            ctx.fillRect(nx - nw * 0.14, p1.sy - nh * 1.12, nw * 0.28, nh * 0.14);
+          }
+        }
+      }
+    }
+
+    if (dark > 0.2) {
+      ctx.fillStyle = `rgba(4,6,18,${(dark - 0.2) * 0.4})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    drawPlayerBike(dt);
+
+    for (const p of popups) {
+      ctx.font = `bold ${Math.round(H * 0.032)}px "Trebuchet MS", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = `rgba(255,176,58,${clamp(p.life, 0, 1)})`;
+      ctx.strokeStyle = `rgba(20,20,30,${clamp(p.life, 0, 1)})`;
+      ctx.lineWidth = 4;
+      ctx.strokeText(p.text, p.x, p.y);
+      ctx.fillText(p.text, p.x, p.y);
+    }
 
     ctx.restore();
   }
 
   function loop(now) {
     if (state !== "play") return;
-    const dt = Math.min((now - lastTime) / 1000, 0.033);
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
     lastTime = now;
     update(dt);
-    draw();
+    if (state !== "play") { render(dt); return; }
+    render(dt);
     requestAnimationFrame(loop);
   }
 
+  function startGame() {
+    reset();
+    state = "play";
+    overlay.classList.remove("visible");
+    initAudio();
+    lastTime = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  btnStart.addEventListener("click", startGame);
+
+  btnBrake.addEventListener("pointerdown", e => { e.preventDefault(); braking = true; });
+  btnBrake.addEventListener("pointerup", e => { e.preventDefault(); braking = false; });
+  btnBrake.addEventListener("pointercancel", () => { braking = false; });
+  btnBrake.addEventListener("pointerleave", () => { braking = false; });
+
+  let dragId = null;
+  let dragStartX = 0;
+  let dragBase = 0;
+
+  canvas.addEventListener("pointerdown", e => {
+    if (state !== "play") return;
+    dragId = e.pointerId;
+    dragStartX = e.clientX;
+    dragBase = playerX;
+  });
+  canvas.addEventListener("pointermove", e => {
+    if (state !== "play" || e.pointerId !== dragId) return;
+    const target = dragBase + (e.clientX - dragStartX) / (W * 0.45);
+    steer = clamp((target - playerX) * 3, -1, 1);
+  });
+  const endDrag = e => {
+    if (e.pointerId !== dragId) return;
+    dragId = null;
+    steer = 0;
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+
+  window.addEventListener("keydown", e => {
+    if (e.key === "ArrowLeft" || e.key === "a") steer = -1;
+    if (e.key === "ArrowRight" || e.key === "d") steer = 1;
+    if (e.key === "ArrowDown" || e.key === "s") braking = true;
+    if (e.key === "Shift") boosting = true;
+    if (e.key === " " && state !== "play") startGame();
+  });
+  window.addEventListener("keyup", e => {
+    if ((e.key === "ArrowLeft" || e.key === "a") && steer < 0) steer = 0;
+    if ((e.key === "ArrowRight" || e.key === "d") && steer > 0) steer = 0;
+    if (e.key === "ArrowDown" || e.key === "s") braking = false;
+    if (e.key === "Shift") boosting = false;
+  });
+
+  let audioCtx = null;
+  let engineOsc = null;
+  let engineGain = null;
+  let engineFilter = null;
+
+  function initAudio() {
+    if (audioCtx) { if (audioCtx.state === "suspended") audioCtx.resume(); return; }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+      engineOsc = audioCtx.createOscillator();
+      engineOsc.type = "sawtooth";
+      engineFilter = audioCtx.createBiquadFilter();
+      engineFilter.type = "lowpass";
+      engineFilter.frequency.value = 320;
+      engineGain = audioCtx.createGain();
+      engineGain.gain.value = 0;
+      engineOsc.connect(engineFilter).connect(engineGain).connect(audioCtx.destination);
+      engineOsc.start();
+    } catch (err) {
+      audioCtx = null;
+    }
+  }
+
+  function playCrash() {
+    if (!audioCtx) return;
+    try {
+      const dur = 0.45;
+      const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * dur, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 2);
+      }
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      const g = audioCtx.createGain();
+      g.gain.value = 0.35;
+      src.connect(g).connect(audioCtx.destination);
+      src.start();
+      engineGain.gain.value = 0;
+    } catch (err) {}
+  }
+
+  setInterval(() => {
+    if (state !== "play" || !audioCtx || !engineGain) return;
+    const f = speed / MAX_SPEED;
+    engineOsc.frequency.value = 46 + f * 95 + (boosting && nitro > 0 ? 26 : 0);
+    engineGain.gain.value = 0.035 + f * 0.03;
+  }, 90);
+
   reset();
-  draw();
+  pal = palette(dayPhase());
+  render(0);
 })();

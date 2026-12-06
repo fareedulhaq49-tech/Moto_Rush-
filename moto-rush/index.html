@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1a1a2e">
+<title>Moto Rush</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="game">
+  <canvas id="canvas"></canvas>
+
+  <div id="hud">
+    <div id="score-box">
+      <div class="stat"><span id="score">0</span><small>m</small></div>
+      <div class="stat coins"><span id="coins">0</span><small>🪙</small></div>
+    </div>
+    <div id="fuel-bar"><div id="fuel-fill"></div></div>
+  </div>
+
+  <div id="controls">
+    <button id="btn-brake" class="ctrl">◀ BRAKE</button>
+    <button id="btn-gas" class="ctrl">GAS ▶</button>
+  </div>
+
+  <div id="overlay" class="visible">
+    <h1>MOTO RUSH</h1>
+    <p id="overlay-text">Hold GAS to ride. Lean with BRAKE to backflip, tap both for frontflip. Grab coins, don't run out of fuel!</p>
+    <div id="best-line">Best: <span id="best">0</span> m</div>
+    <button id="btn-start">RIDE</button>
+  </div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>

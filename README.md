@@ -1,31 +1,30 @@
-# 🏍️ Moto Rush
+# 🏍️ NITRO RIDER
 
-A mobile-first HTML5 motorcycle game. Open `index.html` in a mobile browser (or serve the folder and visit from your phone) and ride.
+A 3D-perspective highway bike racer for mobile browsers. Pure HTML5 Canvas + vanilla JS — no dependencies, no build step.
+
+**Play:** https://fareedulhaq49-tech.github.io/Moto_Rush-/
 
 ## How to play
 
-- **GAS** (right button) — accelerate; in the air it rotates you forward (frontflip)
-- **BRAKE** (left button) — slow down; in the air it rotates you backward (backflip)
-- Collect 🪙 coins, watch your fuel bar, and don't land on your head
-- Distance is your score; your best run is saved locally
-- Keyboard: `→`/`D` gas, `←`/`A` brake, `Space` start
+- The bike accelerates on its own — **drag anywhere** on the screen to steer
+- **BRAKE** — slow down
+- **NITRO** — hold for rocket speed (fills up over time, or grab glowing 💠 nitro canisters on the road)
+- Weave through traffic: passing close at speed gives **NEAR MISS** bonuses; chain them within 3s for a **combo multiplier** up to x5
+- Watch out for trucks — they are wider
+- Time of day cycles live: day → sunset → night (with headlights and stars) → dawn
+- Collision = game over. Your best score is saved locally
 
-## Run it
+Keyboard (desktop): `←`/`→` or `A`/`D` steer, `↓`/`S` brake, `Shift` nitro, `Space` start.
 
-Any static server works:
+## What makes it different
 
-```bash
-npx serve .
-# or
-python3 -m http.server 8080
-```
+- Nitro boost system with pickups, exhaust flames and screen shake
+- Continuous day/night cycle with dynamic palette, sun/moon, stars and headlight beams
+- Near-miss combo scoring
+- Endless procedurally generated road with hills and curves (segment-based pseudo-3D projection, hand-written)
 
-Then open the URL on your phone or in a desktop browser.
+## Project layout
 
-## Tech
-
-- Pure HTML5 Canvas + vanilla JS, no dependencies, no build step
-- Procedurally generated rolling terrain (seeded value noise)
-- Two-wheel physics: slope-following suspension, crest launches, air control, crash-on-bad-landing
-- Touch controls with pointer events, safe-area aware HUD
-- Headless smoke test: `node test/smoke.js`
+- `/` — this game (NITRO RIDER)
+- `/moto-rush/` — the previous 2D hill-climb game, still playable at `/moto-rush/`
+- `test/smoke.js` — headless DOM-stubbed simulation: `node test/smoke.js`
