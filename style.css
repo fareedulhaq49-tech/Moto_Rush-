@@ -11,7 +11,7 @@
 html, body {
   height: 100%;
   overflow: hidden;
-  background: #1a1a2e;
+  background: #0e1430;
   font-family: "Trebuchet MS", "Segoe UI", sans-serif;
 }
 
@@ -31,101 +31,126 @@ html, body {
 #hud {
   position: absolute;
   top: calc(10px + env(safe-area-inset-top));
-  left: 12px;
-  right: 12px;
+  left: 14px;
+  right: 14px;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  justify-content: space-between;
+  align-items: flex-start;
   pointer-events: none;
 }
 
 #score-box {
   display: flex;
-  gap: 14px;
-  align-items: baseline;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .stat {
-  font-size: 28px;
-  font-weight: bold;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
   color: #fff;
-  text-shadow: 0 2px 4px rgba(0,0,0,.6);
+  text-shadow: 0 2px 5px rgba(0,0,0,.7);
 }
 
 .stat small {
-  font-size: 14px;
+  font-size: 11px;
+  letter-spacing: 2px;
+  opacity: .75;
+}
+
+.stat span {
+  font-size: 30px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat.dim span {
+  font-size: 18px;
+  opacity: .85;
+}
+
+#speedo {
+  color: #fff;
+  text-shadow: 0 2px 5px rgba(0,0,0,.7);
+  text-align: right;
+}
+
+#speedo span {
+  font-size: 38px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+#speedo small {
+  font-size: 13px;
+  letter-spacing: 1px;
   opacity: .8;
-  margin-left: 3px;
 }
 
-.stat.coins {
-  color: #ffd24a;
-  font-size: 22px;
-}
-
-#fuel-bar {
-  width: 180px;
-  height: 10px;
-  background: rgba(0,0,0,.45);
-  border-radius: 5px;
-  overflow: hidden;
-  border: 1px solid rgba(255,255,255,.25);
-}
-
-#fuel-fill {
-  height: 100%;
-  width: 100%;
-  background: linear-gradient(90deg, #ff5f5f, #ffd24a, #6ee86e);
-  transition: width .15s linear;
-}
-
-#controls {
+#brake-zone {
   position: absolute;
-  bottom: calc(16px + env(safe-area-inset-bottom));
-  left: 0;
-  right: 0;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  right: 18px;
+}
+
+#nitro-wrap {
   display: flex;
-  justify-content: space-between;
-  padding: 0 18px;
-  pointer-events: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+#btn-row {
+  display: flex;
+  gap: 12px;
+}
+
+#nitro-bar {
+  width: 248px;
+  height: 12px;
+  border-radius: 6px;
+  background: rgba(0,0,0,.5);
+  border: 1px solid rgba(255,255,255,.3);
+  overflow: hidden;
+}
+
+#nitro-fill {
+  height: 100%;
+  width: 30%;
+  background: linear-gradient(90deg, #1e90ff, #6ee8ff);
+  box-shadow: 0 0 8px #38b6ff;
 }
 
 .ctrl {
-  pointer-events: auto;
-  width: 110px;
-  height: 74px;
-  border: none;
-  border-radius: 16px;
-  background: rgba(255,255,255,.14);
+  width: 118px;
+  height: 78px;
+  border-radius: 18px;
+  border: 1px solid rgba(255,255,255,.3);
+  background: rgba(255, 95, 95, .25);
   backdrop-filter: blur(4px);
   color: #fff;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: bold;
-  letter-spacing: 1px;
-  border: 1px solid rgba(255,255,255,.25);
+  letter-spacing: 2px;
 }
 
 .ctrl:active {
-  background: rgba(255,255,255,.32);
+  background: rgba(255, 95, 95, .55);
 }
 
-#btn-gas {
-  background: rgba(110, 232, 110, .25);
+.ctrl.nitro {
+  background: rgba(56, 182, 255, .28);
 }
-#btn-gas:active {
-  background: rgba(110, 232, 110, .5);
-}
-#btn-brake {
-  background: rgba(255, 95, 95, .22);
-}
-#btn-brake:active {
-  background: rgba(255, 95, 95, .45);
+
+.ctrl.nitro:active {
+  background: rgba(56, 182, 255, .6);
 }
 
 #overlay {
   position: absolute;
   inset: 0;
-  background: rgba(15, 15, 35, .88);
+  background: rgba(10, 14, 34, .9);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -144,38 +169,42 @@ html, body {
 }
 
 #overlay h1 {
-  color: #ffd24a;
-  font-size: 44px;
-  letter-spacing: 4px;
-  text-shadow: 0 4px 0 #b3541e;
+  color: #fff;
+  font-size: 38px;
+  letter-spacing: 3px;
 }
 
-#overlay-text {
-  color: #cfd4ff;
-  font-size: 15px;
-  line-height: 1.5;
-  max-width: 320px;
+#overlay h1 em {
+  color: #ffb03a;
+  font-style: normal;
+}
+
+#overlay p {
+  color: #b9c2e8;
+  font-size: 14px;
+  line-height: 1.55;
+  max-width: 330px;
 }
 
 #best-line {
   color: #fff;
-  font-size: 18px;
+  font-size: 17px;
 }
 
 #btn-start {
-  padding: 16px 60px;
+  padding: 16px 62px;
   font-size: 22px;
   font-weight: bold;
   letter-spacing: 3px;
-  color: #1a1a2e;
-  background: #ffd24a;
+  color: #12172e;
+  background: #ffb03a;
   border: none;
   border-radius: 14px;
-  box-shadow: 0 6px 0 #b3891e;
+  box-shadow: 0 6px 0 #a86a12;
   cursor: pointer;
 }
 
 #btn-start:active {
   transform: translateY(4px);
-  box-shadow: 0 2px 0 #b3891e;
+  box-shadow: 0 2px 0 #a86a12;
 }
