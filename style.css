@@ -28,6 +28,12 @@ html, body {
   height: 100%;
 }
 
+.hidden {
+  display: none !important;
+}
+
+/* ---------- HUD ---------- */
+
 #hud {
   position: absolute;
   top: calc(10px + env(safe-area-inset-top));
@@ -60,14 +66,46 @@ html, body {
 }
 
 .stat span {
-  font-size: 30px;
+  font-size: 28px;
   font-weight: bold;
   font-variant-numeric: tabular-nums;
 }
 
 .stat.dim span {
-  font-size: 18px;
-  opacity: .85;
+  font-size: 17px;
+  color: #ffd97a;
+  opacity: .95;
+}
+
+#right-hud {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+#timer {
+  color: #6ee8ff;
+  text-shadow: 0 0 10px rgba(110,232,255,.8), 0 2px 5px rgba(0,0,0,.7);
+}
+
+#timer span {
+  font-size: 40px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+#timer small {
+  font-size: 14px;
+}
+
+#timer.low {
+  color: #ff5f5f;
+  animation: pulse .5s infinite;
+}
+
+@keyframes pulse {
+  50% { opacity: .5; }
 }
 
 #speedo {
@@ -77,7 +115,7 @@ html, body {
 }
 
 #speedo span {
-  font-size: 38px;
+  font-size: 36px;
   font-weight: bold;
   font-variant-numeric: tabular-nums;
 }
@@ -88,10 +126,43 @@ html, body {
   opacity: .8;
 }
 
-#brake-zone {
+#wheelie-meter {
   position: absolute;
-  bottom: calc(20px + env(safe-area-inset-bottom));
-  right: 18px;
+  bottom: calc(130px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: 150px;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(0,0,0,.5);
+  border: 1px solid rgba(255,255,255,.3);
+  overflow: hidden;
+}
+
+#wheelie-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ffb03a, #ff5f5f);
+}
+
+/* ---------- Controls ---------- */
+
+#controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 0 14px;
+  pointer-events: none;
+}
+
+#steer-btns {
+  display: flex;
+  gap: 12px;
+  pointer-events: auto;
 }
 
 #nitro-wrap {
@@ -99,15 +170,16 @@ html, body {
   flex-direction: column;
   align-items: flex-end;
   gap: 10px;
+  pointer-events: auto;
 }
 
 #btn-row {
   display: flex;
-  gap: 12px;
+  gap: 10px;
 }
 
 #nitro-bar {
-  width: 248px;
+  width: 100%;
   height: 12px;
   border-radius: 6px;
   background: rgba(0,0,0,.5);
@@ -123,16 +195,16 @@ html, body {
 }
 
 .ctrl {
-  width: 118px;
-  height: 78px;
-  border-radius: 18px;
+  width: 96px;
+  height: 74px;
+  border-radius: 16px;
   border: 1px solid rgba(255,255,255,.3);
   background: rgba(255, 95, 95, .25);
   backdrop-filter: blur(4px);
   color: #fff;
-  font-size: 17px;
+  font-size: 14px;
   font-weight: bold;
-  letter-spacing: 2px;
+  letter-spacing: 1px;
 }
 
 .ctrl:active {
@@ -147,64 +219,265 @@ html, body {
   background: rgba(56, 182, 255, .6);
 }
 
-#overlay {
+.ctrl.wheelie {
+  background: rgba(255, 176, 58, .28);
+}
+
+.ctrl.wheelie:active {
+  background: rgba(255, 176, 58, .6);
+}
+
+.ctrl.side {
+  width: 78px;
+  height: 96px;
+  font-size: 24px;
+  background: rgba(255,255,255,.14);
+}
+
+.ctrl.side:active {
+  background: rgba(255,255,255,.4);
+}
+
+/* ---------- Screens ---------- */
+
+.screen {
   position: absolute;
   inset: 0;
-  background: rgba(10, 14, 34, .9);
+  background: rgba(10, 14, 34, .82);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
+  gap: 16px;
   text-align: center;
-  padding: 30px;
+  padding: 26px;
+  padding-bottom: calc(26px + env(safe-area-inset-bottom));
   opacity: 0;
   pointer-events: none;
-  transition: opacity .3s;
+  transition: opacity .25s;
+  overflow-y: auto;
 }
 
-#overlay.visible {
+.screen.visible {
   opacity: 1;
   pointer-events: auto;
 }
 
-#overlay h1 {
+#menu h1, .screen h2 {
   color: #fff;
-  font-size: 38px;
+  font-size: 36px;
   letter-spacing: 3px;
 }
 
-#overlay h1 em {
+#menu h1 em, .screen h2 em {
   color: #ffb03a;
   font-style: normal;
 }
 
+#cash-top {
+  position: absolute;
+  top: calc(14px + env(safe-area-inset-top));
+  right: 16px;
+  color: #ffd97a;
+  font-size: 20px;
+  font-weight: bold;
+  text-shadow: 0 2px 5px rgba(0,0,0,.7);
+}
+
+.menu-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 340px;
+}
+
+.menu-row {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+}
+
+.mbtn {
+  position: relative;
+  width: 100%;
+  padding: 16px 10px;
+  font-size: 19px;
+  font-weight: bold;
+  letter-spacing: 2px;
+  color: #fff;
+  background: rgba(255,255,255,.12);
+  border: 1px solid rgba(255,255,255,.3);
+  border-radius: 14px;
+  cursor: pointer;
+}
+
+.mbtn small {
+  display: block;
+  font-size: 11px;
+  font-weight: normal;
+  letter-spacing: 1px;
+  opacity: .7;
+  margin-top: 3px;
+}
+
+.mbtn.main {
+  background: rgba(255, 176, 58, .9);
+  color: #12172e;
+  box-shadow: 0 5px 0 #a86a12;
+}
+
+.mbtn:active {
+  transform: scale(.97);
+}
+
+.mbtn.half {
+  width: 50%;
+  font-size: 16px;
+}
+
+.mbtn.back {
+  background: rgba(255,255,255,.1);
+}
+
+/* ---------- Garage ---------- */
+
+#bike-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 340px;
+}
+
+.bike-card {
+  background: rgba(255,255,255,.1);
+  border: 1px solid rgba(255,255,255,.25);
+  border-radius: 14px;
+  padding: 12px 14px;
+  color: #fff;
+  text-align: left;
+}
+
+.bike-card.selected {
+  border-color: #ffb03a;
+  box-shadow: 0 0 12px rgba(255,176,58,.4);
+}
+
+.bike-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.bike-name {
+  font-size: 18px;
+  font-weight: bold;
+  letter-spacing: 1px;
+}
+
+.bike-dot {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  margin-right: 7px;
+  vertical-align: middle;
+}
+
+.bike-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10px;
+  letter-spacing: 1px;
+  opacity: .85;
+  margin-bottom: 10px;
+}
+
+.stat-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stat-line small {
+  width: 52px;
+}
+
+.stat-track {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255,255,255,.15);
+  overflow: hidden;
+}
+
+.stat-val {
+  height: 100%;
+  border-radius: 3px;
+  background: #6ee8ff;
+}
+
+.bike-btn {
+  width: 100%;
+  padding: 10px;
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  color: #12172e;
+  background: #ffb03a;
+  border: none;
+  border-radius: 10px;
+}
+
+.bike-btn:disabled {
+  background: rgba(255,255,255,.2);
+  color: rgba(255,255,255,.6);
+}
+
+.bike-btn.owned {
+  background: rgba(110, 232, 110, .85);
+}
+
+/* ---------- Settings ---------- */
+
+.set-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  max-width: 300px;
+  color: #cfd6f5;
+  font-size: 17px;
+  background: rgba(255,255,255,.08);
+  border: 1px solid rgba(255,255,255,.2);
+  border-radius: 12px;
+  padding: 13px 16px;
+}
+
+.toggle {
+  min-width: 84px;
+  padding: 9px 12px;
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  color: #12172e;
+  background: #6ee8ff;
+  border: none;
+  border-radius: 9px;
+}
+
 #overlay p {
   color: #b9c2e8;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.55;
   max-width: 330px;
 }
 
-#best-line {
-  color: #fff;
-  font-size: 17px;
-}
-
-#btn-start {
-  padding: 16px 62px;
-  font-size: 22px;
+#over-cash {
+  color: #ffd97a;
+  font-size: 24px;
   font-weight: bold;
-  letter-spacing: 3px;
-  color: #12172e;
-  background: #ffb03a;
-  border: none;
-  border-radius: 14px;
-  box-shadow: 0 6px 0 #a86a12;
-  cursor: pointer;
-}
-
-#btn-start:active {
-  transform: translateY(4px);
-  box-shadow: 0 2px 0 #a86a12;
 }

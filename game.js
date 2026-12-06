@@ -4,15 +4,32 @@
   const canvas = document.getElementById("canvas");
   const ctx = canvas.getContext("2d");
 
-  const scoreEl = document.getElementById("score");
-  const bestEl = document.getElementById("best");
-  const bestMenuEl = document.getElementById("best-menu");
-  const speedEl = document.getElementById("speed");
-  const overlay = document.getElementById("overlay");
-  const overlayText = document.getElementById("overlay-text");
-  const btnStart = document.getElementById("btn-start");
-  const btnBrake = document.getElementById("btn-brake");
-  const nitroFill = document.getElementById("nitro-fill");
+  const $ = id => document.getElementById(id);
+  const hudEl = $("hud");
+  const controlsEl = $("controls");
+  const scoreEl = $("score");
+  const cashRunEl = $("cash-run");
+  const modeLabelEl = $("mode-label");
+  const speedEl = $("speed");
+  const timerEl = $("timer");
+  const timerNumEl = $("timer-num");
+  const nitroFill = $("nitro-fill");
+  const wheelieMeter = $("wheelie-meter");
+  const wheelieFill = $("wheelie-fill");
+  const btnBrake = $("btn-brake");
+  const btnNitro = $("btn-nitro");
+  const btnWheelie = $("btn-wheelie");
+  const btnLeft = $("btn-left");
+  const btnRight = $("btn-right");
+  const steerBtns = $("steer-btns");
+  const menuEl = $("menu");
+  const garageEl = $("garage");
+  const settingsEl = $("settings");
+  const overlay = $("overlay");
+  const overTitle = $("over-title");
+  const overlayText = $("overlay-text");
+  const cashEarnedEl = $("cash-earned");
+  const bikeList = $("bike-list");
 
   let W = 0, H = 0, DPR = 1;
   function resize() {
@@ -26,9 +43,15 @@
   window.addEventListener("resize", resize);
   resize();
 
+  function store(key, val) {
+    try {
+      if (val === undefined) return localStorage.getItem(key);
+      localStorage.setItem(key, val);
+    } catch (e) { return null; }
+  }
+
   const SEG_LEN = 200;
   const ROAD_W = 2100;
-  const DRAW_DIST = 220;
   const CAM_H = 1050;
   const FOV = 100;
   const CAM_DEPTH = 1 / Math.tan((FOV / 2) * Math.PI / 180);
@@ -36,19 +59,37 @@
   const LANES = [-0.62, 0, 0.62];
   const MAX_SPEED = 12000;
   const NITRO_SPEED = 16500;
-  const ACCEL = 3400;
-  const BRAKE_DECEL = 10000;
   const NITRO_MAX = 100;
-  const CAR_COLORS = ["#c0392b", "#2c6fbb", "#e8e6e3", "#2c3e50", "#f4b942", "#27ae60", "#8e44ad", "#d35400"];
 
-  let best = parseInt((typeof localStorage !== "undefined" && localStorage.getItem("nitro-rider-best")) || "0", 10);
-  bestEl.textContent = best;
-  bestMenuEl.textContent = best;
+  const BIKES = [
+    { id: "sparrow", name: "SPARROW", price: 0, top: 1.0, accel: 1.0, grip: 1.0, color: "#b3202e" },
+    { id: "cobra", name: "COBRA", price: 1500, top: 1.08, accel: 1.18, grip: 1.08, color: "#1e8f4e" },
+    { id: "phantom", name: "PHANTOM", price: 4000, top: 1.16, accel: 1.3, grip: 1.15, color: "#4a50c8" },
+    { id: "rajput", name: "RAJPUT", price: 9000, top: 1.26, accel: 1.45, grip: 1.25, color: "#e08a10" }
+  ];
+
+  let cash = parseInt(store("nr-cash") || "0", 10);
+  let owned = (store("nr-owned") || "sparrow").split(",");
+  let bikeId = store("nr-bike") || "sparrow";
+  if (owned.indexOf(bikeId) < 0) bikeId = "sparrow";
+  let settings = {
+    sound: (store("nr-sound") || "on") === "on",
+    steer: store("nr-steer") || "drag",
+    gfx: store("nr-gfx") || "high"
+  };
+
+  function bike() { return BIKES.find(b => b.id === bikeId) || BIKES[0]; }
+  function topSpeed() { return MAX_SPEED * bike().top; }
+  function drawDist() { return settings.gfx === "high" ? 220 : 110; }
+
+  const CAR_COLORS = ["#c0392b", "#2c6fbb", "#e8e6e3", "#2c3e50", "#f4b942", "#27ae60", "#8e44ad", "#d35400"];
 
   let segments = [];
   let cars = [];
   let nitros = [];
+  let popups = [];
   let state = "menu";
+  let mode = "endless";
   let position = 0;
   let speed = 0;
   let playerX = 0;
@@ -56,17 +97,25 @@
   let score = 0;
   let combo = 0;
   let comboTimer = 0;
-  let nitro = 0;
+  let nitro = 30;
   let boosting = false;
   let braking = false;
+  let wheelieHeld = false;
+  let wheelieAmt = 0;
+  let nearMisses = 0;
+  let timeLeft = 0;
+  let nextCP = 0;
   let lastTime = 0;
-  let popups = [];
   let shake = 0;
   let startTime = 0;
   let fogR = 200, fogG = 120, fogB = 60;
+  let menuSteerTimer = 0;
 
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
   function lerp(a, b, t) { return a + (b - a) * t; }
+  function easeIn(a, b, t) { return a + (b - a) * t * t; }
+  function easeOut(a, b, t) { return a + (b - a) * (1 - (1 - t) * (1 - t)); }
+  function easeInOut(a, b, t) { return a + (b - a) * (-Math.cos(t * Math.PI) / 2 + 0.5); }
 
   function rrect(x, y, w, h, r) {
     const rr = Math.min(r, w / 2, h / 2);
@@ -83,23 +132,18 @@
     ctx.closePath();
   }
 
-  function easeIn(a, b, t) { return a + (b - a) * t * t; }
-  function easeOut(a, b, t) { return a + (b - a) * (1 - (1 - t) * (1 - t)); }
-  function easeInOut(a, b, t) { return a + (b - a) * (-Math.cos(t * Math.PI) / 2 + 0.5); }
-
   function lastY() {
     return segments.length ? segments[segments.length - 1].p2y : 0;
   }
 
   function addSegment(curve, y) {
-    const i = segments.length;
     segments.push({
-      index: i,
+      index: segments.length,
       curve,
       p1y: lastY(),
       p2y: y,
       clip: 0,
-      spriteSeed: (Math.sin(i * 12.9898) * 43758.5453) % 1
+      spriteSeed: (Math.sin(segments.length * 12.9898) * 43758.5453) % 1
     });
   }
 
@@ -134,11 +178,11 @@
   }
 
   function findSegment(z) {
-    const idx = clamp(Math.floor(z / SEG_LEN), 0, segments.length - 1);
-    return segments[idx];
+    return segments[clamp(Math.floor(z / SEG_LEN), 0, segments.length - 1)];
   }
 
-  function laneOffset() {
+  function laneOffset(oncoming) {
+    if (oncoming) return -0.62 - Math.random() * 0.25;
     return LANES[Math.floor(Math.random() * 3)];
   }
 
@@ -149,13 +193,14 @@
   }
 
   function respawnCar(c, far) {
+    const oncoming = mode === "twoway" && Math.random() < 0.4;
     for (let tries = 0; tries < 12; tries++) {
       const z = position + (far ? 30000 : 22000) + Math.random() * 30000;
-      const off = laneOffset();
       if (freeSpot(z, 1400)) {
         c.z = z;
-        c.offset = off;
-        c.speed = (0.32 + Math.random() * 0.3) * MAX_SPEED;
+        c.offset = laneOffset(oncoming);
+        c.oncoming = oncoming;
+        c.speed = oncoming ? -(0.35 + Math.random() * 0.25) * MAX_SPEED : (0.32 + Math.random() * 0.3) * MAX_SPEED;
         c.color = CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
         c.truck = Math.random() < 0.18;
         c.passed = false;
@@ -169,7 +214,7 @@
     for (let tries = 0; tries < 12; tries++) {
       const z = position + 25000 + Math.random() * 30000;
       if (freeSpot(z, 1200)) {
-        nitros.push({ z, offset: laneOffset(), taken: false });
+        nitros.push({ z, offset: laneOffset(false), taken: false });
         return;
       }
     }
@@ -188,14 +233,19 @@
     score = 0;
     combo = 0;
     comboTimer = 0;
-    nitro = 30;
+    nearMisses = 0;
+    nitro = mode === "time" ? 50 : 30;
     boosting = false;
     braking = false;
+    wheelieHeld = false;
+    wheelieAmt = 0;
     shake = 0;
     startTime = performance.now();
-    generateAhead(DRAW_DIST + 100);
+    timeLeft = 35;
+    nextCP = 70000;
+    generateAhead(drawDist() * 2 + 200);
     for (let i = 0; i < 26; i++) {
-      const c = { z: 0, offset: 0, speed: 0, color: "#fff", truck: false, passed: false };
+      const c = { z: 0, offset: 0, speed: 0, color: "#fff", truck: false, passed: false, oncoming: false };
       respawnCar(c, false);
       c.z = 9000 + i * 1600 + Math.random() * 900;
       cars.push(c);
@@ -218,24 +268,23 @@
 
   function palette(ph) {
     const keys = [
-      { sky1: [40, 90, 190], sky2: [160, 205, 240], grass: [70, 150, 70], fog: [170, 205, 235], dark: 0, sun: 1 },
-      { sky1: [35, 40, 110], sky2: [240, 130, 70], grass: [55, 95, 60], fog: [230, 140, 90], dark: 0.35, sun: 1 },
-      { sky1: [6, 8, 24], sky2: [24, 30, 66], grass: [16, 40, 26], fog: [18, 24, 50], dark: 1, sun: 0 },
-      { sky1: [50, 45, 110], sky2: [250, 160, 110], grass: [50, 100, 60], fog: [200, 150, 130], dark: 0.4, sun: 1 }
+      { sky1: [40, 90, 190], sky2: [160, 205, 240], grass: [70, 150, 70], fog: [170, 205, 235], dark: 0 },
+      { sky1: [35, 40, 110], sky2: [240, 130, 70], grass: [55, 95, 60], fog: [230, 140, 90], dark: 0.35 },
+      { sky1: [6, 8, 24], sky2: [24, 30, 66], grass: [16, 40, 26], fog: [18, 24, 50], dark: 1 },
+      { sky1: [50, 45, 110], sky2: [250, 160, 110], grass: [50, 100, 60], fog: [200, 150, 130], dark: 0.4 }
     ];
     const t = ph * 4;
     const i = Math.floor(t) % 4;
     const j = (i + 1) % 4;
     const f = t - Math.floor(t);
     const mix = (a, b) => [lerp(a[0], b[0], f), lerp(a[1], b[1], f), lerp(a[2], b[2], f)];
-    const rgb = v => `rgb(${v[0] | 0},${v[1] | 0},${v[2] | 0})`;
+    const rgb = v => "rgb(" + (v[0] | 0) + "," + (v[1] | 0) + "," + (v[2] | 0) + ")";
     const out = {
       sky1: mix(keys[i].sky1, keys[j].sky1),
       sky2: mix(keys[i].sky2, keys[j].sky2),
       grass: mix(keys[i].grass, keys[j].grass),
       fog: mix(keys[i].fog, keys[j].fog),
-      dark: lerp(keys[i].dark, keys[j].dark, f),
-      sun: lerp(keys[i].sun, keys[j].sun, f)
+      dark: lerp(keys[i].dark, keys[j].dark, f)
     };
     out.sky1s = rgb(out.sky1);
     out.sky2s = rgb(out.sky2);
@@ -248,115 +297,212 @@
 
   let pal = null;
 
+  function popup(text, color) {
+    popups.push({ x: W / 2, y: H * 0.4, text, life: 1.3, color: color || "#ffb03a" });
+  }
+
   function update(dt) {
-    if (state !== "play") return;
+    generateAhead(Math.floor((position + drawDist() * SEG_LEN * 2) / SEG_LEN) + 200);
 
-    generateAhead(Math.floor((position + DRAW_DIST * SEG_LEN * 2) / SEG_LEN) + 200);
-
-    const speedCap = boosting && nitro > 0 ? NITRO_SPEED : MAX_SPEED;
-    if (braking) {
-      speed -= BRAKE_DECEL * dt;
-    } else {
-      speed += ACCEL * dt;
-    }
-    if (boosting && nitro > 0) {
-      nitro -= 14 * dt;
-      shake = Math.max(shake, 2.5);
-    } else {
-      nitro = Math.min(NITRO_MAX, nitro + 0.4 * dt);
-    }
-    speed = clamp(speed, 0, speedCap);
-
-    const seg = findSegment(position + PLAYER_Z);
-    const speedFrac = speed / MAX_SPEED;
-
-    playerX += steer * dt * 2.6 * (0.25 + speedFrac);
-    playerX -= seg.curve * speedFrac * dt * 0.3;
-    playerX = clamp(playerX, -1.05, 1.05);
-
-    const offRoad = Math.abs(playerX) > 0.86;
-    if (offRoad) {
-      speed = Math.max(speed - 6500 * dt, MAX_SPEED * 0.25);
-      shake = Math.max(shake, 3);
-    }
-
-    position += speed * dt;
-    score += speed * dt * 0.012;
-
-    if (comboTimer > 0) {
-      comboTimer -= dt;
-      if (comboTimer <= 0) combo = 0;
-    }
-
-    for (let i = popups.length - 1; i >= 0; i--) {
-      popups[i].life -= dt;
-      popups[i].y -= 40 * dt;
-      if (popups[i].life <= 0) popups.splice(i, 1);
-    }
-
-    for (const c of cars) {
-      c.z += c.speed * dt;
-      const rel = c.z - (position + PLAYER_Z);
-      if (!c.passed && rel < 0) {
-        c.passed = true;
-        const gap = Math.abs(playerX - c.offset);
-        if (gap < 0.5 && speed > MAX_SPEED * 0.5) {
-          combo = Math.min(combo + 1, 5);
-          comboTimer = 3;
-          nearMissCount++;
-          const bonus = Math.round(100 * combo * (1.5 - gap));
-          score += bonus;
-          popups.push({ x: W / 2, y: H * 0.42, text: combo > 1 ? `NEAR MISS x${combo} +${bonus}` : `NEAR MISS +${bonus}`, life: 1.2 });
-        } else {
-          if (comboTimer > 0 && combo > 0) { combo = 0; }
-        }
+    if (state === "menu") {
+      speed += (0.42 * MAX_SPEED - speed) * dt * 0.5;
+      menuSteerTimer -= dt;
+      const seg = findSegment(position + PLAYER_Z);
+      playerX -= seg.curve * dt * 0.06;
+      playerX = clamp(playerX, -0.6, 0.6);
+      if (menuSteerTimer <= 0) {
+        menuSteerTimer = 1.5;
+        if (playerX > 0.3) steer = -0.4;
+        else if (playerX < -0.3) steer = 0.4;
+        else steer = (Math.random() - 0.5) * 0.4;
       }
-      if (rel < -4000 || rel > 80000) respawnCar(c, true);
-      if (rel < 350 && rel > -250) {
-        if (Math.abs(playerX - c.offset) < (c.truck ? 0.36 : 0.27)) {
-          crash();
+      playerX += steer * dt * 0.8;
+    } else if (state === "play") {
+      const cap = boosting && nitro > 0 ? NITRO_SPEED : topSpeed();
+      if (braking) speed -= 10000 * dt;
+      else speed += 3400 * bike().accel * dt;
+      if (boosting && nitro > 0) {
+        nitro -= 14 * dt;
+        shake = Math.max(shake, 2.5);
+      } else {
+        nitro = Math.min(NITRO_MAX, nitro + 0.4 * dt);
+      }
+      speed = clamp(speed, 0, cap);
+
+      const seg = findSegment(position + PLAYER_Z);
+      const speedFrac = speed / MAX_SPEED;
+
+      playerX += steer * dt * 2.6 * bike().grip * (0.25 + speedFrac);
+      playerX -= seg.curve * speedFrac * dt * 0.3;
+      playerX = clamp(playerX, -1.05, 1.05);
+
+      if (Math.abs(playerX) > 0.86) {
+        speed = Math.max(speed - 6500 * dt, topSpeed() * 0.2);
+        shake = Math.max(shake, 3);
+      }
+
+      if (wheelieHeld && speed > topSpeed() * 0.4 && Math.abs(steer) < 0.55) {
+        wheelieAmt = Math.min(1, wheelieAmt + dt * 1.8);
+        score += 70 * dt;
+        nitro = Math.min(NITRO_MAX, nitro + 11 * dt);
+      } else {
+        wheelieAmt = Math.max(0, wheelieAmt - dt * 3);
+      }
+      wheelieFill.style.width = (wheelieAmt * 100) + "%";
+
+      position += speed * dt;
+      score += speed * dt * 0.012;
+      cashRunEl.textContent = Math.floor(score / 25) + nearMisses * 40;
+
+      if (mode === "time") {
+        timeLeft -= dt;
+        timerNumEl.textContent = Math.ceil(timeLeft);
+        timerEl.classList.toggle("low", timeLeft < 8);
+        if (position > nextCP) {
+          nextCP += 70000;
+          timeLeft += 12;
+          popup("CHECKPOINT +12s", "#6ee8ff");
+          playDing();
+        }
+        if (timeLeft <= 0) {
+          timeLeft = 0;
+          endGame("TIME UP!");
           return;
         }
       }
-    }
 
-    for (let i = nitros.length - 1; i >= 0; i--) {
-      const n = nitros[i];
-      const rel = n.z - (position + PLAYER_Z);
-      if (rel < 400 && rel > -250 && Math.abs(playerX - n.offset) < 0.33) {
-        nitros.splice(i, 1);
-        nitro = NITRO_MAX;
-        popups.push({ x: W / 2, y: H * 0.42, text: "NITRO FULL! HOLD NITRO", life: 1.5 });
-        continue;
+      if (comboTimer > 0) {
+        comboTimer -= dt;
+        if (comboTimer <= 0) combo = 0;
       }
-      if (rel < -2000) nitros.splice(i, 1);
+
+      for (let i = popups.length - 1; i >= 0; i--) {
+        popups[i].life -= dt;
+        popups[i].y -= 40 * dt;
+        if (popups[i].life <= 0) popups.splice(i, 1);
+      }
+
+      for (const c of cars) {
+        c.z += c.speed * dt;
+        const rel = c.z - (position + PLAYER_Z);
+        if (!c.passed && rel < 0) {
+          c.passed = true;
+          const gap = Math.abs(playerX - c.offset);
+          const closeLimit = c.oncoming ? 0.62 : 0.5;
+          if (gap < closeLimit && speed > MAX_SPEED * 0.5) {
+            combo = Math.min(combo + 1, 5);
+            comboTimer = 3;
+            nearMisses++;
+            const base = Math.round(100 * combo * (1.5 - gap));
+            const bonus = c.oncoming ? base * 2 : base;
+            score += bonus;
+            popup(c.oncoming ? "HEAD-ON PASS x" + combo + " +" + bonus : combo > 1 ? "NEAR MISS x" + combo + " +" + bonus : "NEAR MISS +" + bonus, c.oncoming ? "#ff6a4a" : "#ffb03a");
+          } else if (comboTimer > 0 && combo > 0) {
+            combo = 0;
+          }
+        }
+        if (rel < -4000 || rel > 80000) respawnCar(c, true);
+        if (rel < 350 && rel > -250) {
+          if (Math.abs(playerX - c.offset) < (c.truck ? 0.36 : 0.27)) {
+            endGame("CRASHED!");
+            return;
+          }
+        }
+      }
+
+      for (let i = nitros.length - 1; i >= 0; i--) {
+        const n = nitros[i];
+        const rel = n.z - (position + PLAYER_Z);
+        if (rel < 400 && rel > -250 && Math.abs(playerX - n.offset) < 0.33) {
+          nitros.splice(i, 1);
+          nitro = NITRO_MAX;
+          popup("NITRO FULL!", "#6ee8ff");
+          playDing();
+          continue;
+        }
+        if (rel < -2000) nitros.splice(i, 1);
+      }
+      if (nitros.length < 4 && Math.random() < dt * 0.5) spawnNitro();
+    } else {
+      for (const c of cars) {
+        c.z += c.speed * dt * 0.3;
+      }
     }
-    if (nitros.length < 4 && Math.random() < dt * 0.5) spawnNitro();
 
     shake = Math.max(0, shake - dt * 8);
 
-    speedEl.textContent = Math.round(speed / MAX_SPEED * 210);
-    scoreEl.textContent = Math.floor(score);
-    nitroFill.style.width = Math.max(0, nitro / NITRO_MAX * 100) + "%";
+    if (state === "play") {
+      speedEl.textContent = Math.round(speed / MAX_SPEED * 210);
+      scoreEl.textContent = Math.floor(score);
+      nitroFill.style.width = Math.max(0, nitro / NITRO_MAX * 100) + "%";
+    }
   }
 
-  function crash() {
+  function endGame(title) {
+    if (state !== "play") return;
     state = "over";
     shake = 14;
     playCrash();
     if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(250);
-    if (score > best) {
-      best = Math.floor(score);
-      try { localStorage.setItem("nitro-rider-best", String(best)); } catch (e) {}
-      bestEl.textContent = best;
-      bestMenuEl.textContent = best;
-    }
+    const earned = Math.floor(score / 25) + nearMisses * 40;
+    cash += earned;
+    store("nr-cash", String(cash));
+    const bestKey = "nr-best-" + mode;
+    const prevBest = parseInt(store(bestKey) || "0", 10);
+    if (score > prevBest) store(bestKey, String(Math.floor(score)));
     const kmh = Math.round(speed / MAX_SPEED * 210);
-    overlayText.textContent = `Crashed at ${kmh} km/h! Score: ${Math.floor(score)} · Near misses: ${nearMissCount}`;
+    overTitle.textContent = title;
+    overlayText.textContent = mode === "time"
+      ? "You reached " + Math.floor(position / 100) + " m at " + kmh + " km/h with " + nearMisses + " close passes!"
+      : "Score " + Math.floor(score) + " - " + kmh + " km/h - " + nearMisses + " close passes";
+    cashEarnedEl.textContent = earned;
     overlay.classList.add("visible");
+    showHud(false);
+    updateMenuLabels();
   }
 
-  let nearMissCount = 0;
+  function showHud(on) {
+    hudEl.classList.toggle("hidden", !on);
+    controlsEl.classList.toggle("hidden", !on);
+    wheelieMeter.classList.toggle("hidden", !on);
+    timerEl.classList.toggle("hidden", mode !== "time" || !on);
+    if (settings.steer === "buttons") steerBtns.classList.toggle("hidden", !on);
+    else steerBtns.classList.add("hidden");
+  }
+
+  function showScreen(name) {
+    menuEl.classList.toggle("visible", name === "menu");
+    garageEl.classList.toggle("visible", name === "garage");
+    settingsEl.classList.toggle("visible", name === "settings");
+    overlay.classList.toggle("visible", name === "over");
+  }
+
+  function updateMenuLabels() {
+    $("cash").textContent = cash;
+    $("best-endless").textContent = "Best: " + (store("nr-best-endless") || 0);
+    $("best-time").textContent = "Best: " + (store("nr-best-time") || 0);
+    $("best-twoway").textContent = "Best: " + (store("nr-best-twoway") || 0);
+  }
+
+  function startGame(m) {
+    mode = m;
+    modeLabelEl.textContent = mode === "time" ? "METERS" : "CASH";
+    reset();
+    state = "play";
+    showScreen("none");
+    showHud(true);
+    initAudio();
+    lastTime = performance.now();
+  }
+
+  function toMenu() {
+    state = "menu";
+    mode = "endless";
+    showScreen("menu");
+    showHud(false);
+    updateMenuLabels();
+    reset();
+  }
 
   function renderSky(ph) {
     const g = ctx.createLinearGradient(0, 0, 0, H * 0.62);
@@ -366,11 +512,11 @@
     ctx.fillRect(0, 0, W, H * 0.62);
 
     if (pal.dark > 0.55) {
-      ctx.fillStyle = `rgba(255,255,255,${(pal.dark - 0.55) * 1.4})`;
+      ctx.fillStyle = "rgba(255,255,255," + ((pal.dark - 0.55) * 1.4) + ")";
       for (let i = 0; i < 40; i++) {
-        const sx = ((Math.sin(i * 78.233) * 43758.5453) % 1) * W;
-        const sy = ((Math.sin(i * 93.989) * 43758.5453) % 1) * H * 0.4;
-        ctx.fillRect(Math.abs(sx), Math.abs(sy), 2, 2);
+        const sx = Math.abs((Math.sin(i * 78.233) * 43758.5453) % 1) * W;
+        const sy = Math.abs((Math.sin(i * 93.989) * 43758.5453) % 1) * H * 0.4;
+        ctx.fillRect(sx, sy, 2, 2);
       }
     }
 
@@ -395,9 +541,9 @@
       ctx.beginPath();
       ctx.moveTo(0, hy + 10 + layer * 14);
       const off = (position * 0.00002 * (layer + 1) * 40) % (W + 200);
-      for (let x = -100; x <= W + 100; x += 60) {
-        const n = Math.abs((Math.sin((x + off) * 0.008 + layer * 3) * 43758.5) % 1);
-        ctx.lineTo(x, hy - 30 - n * (70 - layer * 30) - layer * 10);
+      for (let mx = -100; mx <= W + 100; mx += 60) {
+        const n = Math.abs((Math.sin((mx + off) * 0.008 + layer * 3) * 43758.5) % 1);
+        ctx.lineTo(mx, hy - 30 - n * (70 - layer * 30) - layer * 10);
       }
       ctx.lineTo(W, hy + 10 + layer * 14);
       ctx.closePath();
@@ -405,12 +551,11 @@
     }
   }
 
-  function drawCar(x, y, w, h, color, dark, truck, headlights) {
+  function drawCar(x, y, w, h, color, dark, truck, headlights, oncoming) {
     const bodyH = h * (truck ? 0.62 : 0.52);
     ctx.fillStyle = color;
     ctx.fillRect(x - w / 2, y - bodyH, w, bodyH);
     if (!truck) {
-      ctx.fillStyle = color;
       ctx.beginPath();
       ctx.moveTo(x - w * 0.42, y - bodyH);
       ctx.lineTo(x - w * 0.3, y - bodyH - h * 0.42);
@@ -418,10 +563,10 @@
       ctx.lineTo(x + w * 0.42, y - bodyH);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = `rgba(20,26,40,${0.9 - dark * 0.5})`;
+      ctx.fillStyle = "rgba(20,26,40," + (0.9 - dark * 0.5) + ")";
       ctx.fillRect(x - w * 0.26, y - bodyH - h * 0.38, w * 0.52, h * 0.3);
     } else {
-      ctx.fillStyle = `rgba(20,26,40,0.85)`;
+      ctx.fillStyle = "rgba(20,26,40,0.85)";
       ctx.fillRect(x - w * 0.36, y - h * 0.92, w * 0.72, h * 0.3);
       ctx.fillStyle = color;
       ctx.fillRect(x - w / 2, y - h * 0.62, w, h * 0.3);
@@ -429,32 +574,44 @@
     ctx.fillStyle = "rgba(0,0,0,0.85)";
     ctx.fillRect(x - w * 0.52, y - h * 0.22, w * 0.18, h * 0.22);
     ctx.fillRect(x + w * 0.34, y - h * 0.22, w * 0.18, h * 0.22);
-    ctx.fillStyle = dark > 0.4 ? "rgba(255,120,80,0.95)" : "rgba(220,60,50,0.9)";
-    const tlw = w * 0.16, tlh = h * 0.09;
-    ctx.fillRect(x - w * 0.48, y - bodyH * 0.8, tlw, tlh);
-    ctx.fillRect(x + w * 0.32, y - bodyH * 0.8, tlw, tlh);
-    if (headlights) {
+    if (oncoming) {
+      ctx.fillStyle = "rgba(255,245,190,0.95)";
+      ctx.fillRect(x - w * 0.48, y - bodyH * 0.8, w * 0.16, h * 0.09);
+      ctx.fillRect(x + w * 0.32, y - bodyH * 0.8, w * 0.16, h * 0.09);
+    } else {
+      ctx.fillStyle = dark > 0.4 ? "rgba(255,120,80,0.95)" : "rgba(220,60,50,0.9)";
+      const tlw = w * 0.16, tlh = h * 0.09;
+      ctx.fillRect(x - w * 0.48, y - bodyH * 0.8, tlw, tlh);
+      ctx.fillRect(x + w * 0.32, y - bodyH * 0.8, tlw, tlh);
+    }
+    if (headlights || oncoming) {
       ctx.fillStyle = "rgba(255,240,180,0.28)";
       ctx.beginPath();
       ctx.moveTo(x - w * 0.5, y);
       ctx.lineTo(x + w * 0.5, y);
-      ctx.lineTo(x + w * 1.6, y + h * 1.4);
-      ctx.lineTo(x - w * 1.6, y + h * 1.4);
+      if (oncoming) {
+        ctx.lineTo(x + w * 1.6, y - h * 2.2);
+        ctx.lineTo(x - w * 1.6, y - h * 2.2);
+      } else {
+        ctx.lineTo(x + w * 1.6, y + h * 1.4);
+        ctx.lineTo(x - w * 1.6, y + h * 1.4);
+      }
       ctx.closePath();
       ctx.fill();
     }
   }
 
-  function drawPlayerBike(dt) {
+  function drawPlayerBike() {
     const cx = W / 2;
     const baseY = H * 0.97;
     const s = H / 480;
+    const b = bike();
     const lean = steer * clamp(speed / MAX_SPEED, 0, 1) * 0.35;
 
     ctx.save();
     ctx.translate(cx, baseY);
-    ctx.rotate(lean);
-    ctx.translate(0, -Math.abs(lean) * 40 * s);
+    ctx.rotate(lean + wheelieAmt * 0.25);
+    ctx.translate(0, -wheelieAmt * 34 * s - Math.abs(lean) * 40 * s);
 
     ctx.fillStyle = "#0c0d12";
     ctx.beginPath();
@@ -466,7 +623,7 @@
     ctx.ellipse(0, -30 * s, 24 * s, 20 * s, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#b3202e";
+    ctx.fillStyle = b.color;
     rrect(-20 * s, -74 * s, 40 * s, 34 * s, 8 * s);
     ctx.fill();
 
@@ -486,7 +643,7 @@
     ctx.beginPath();
     ctx.arc(0, -176 * s, 15 * s, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "#c22030";
+    ctx.fillStyle = b.color;
     ctx.fillRect(-15 * s, -179 * s, 30 * s, 5 * s);
 
     ctx.strokeStyle = "#2a2d36";
@@ -538,10 +695,34 @@
       }
     }
 
+    if (wheelieAmt > 0.25) {
+      ctx.fillStyle = "rgba(255,176,58," + wheelieAmt * 0.85 + ")";
+      ctx.font = "bold " + Math.round(16 * s) + 'px "Trebuchet MS", sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillText("WHEELIE!", 0, -210 * s);
+    }
+
     ctx.restore();
   }
 
-  function render(dt) {
+  function drawSpeedLines() {
+    const frac = speed / NITRO_SPEED;
+    if (frac < 0.6) return;
+    const a = (frac - 0.6) * 1.4;
+    ctx.strokeStyle = "rgba(255,255,255," + a * 0.5 + ")";
+    ctx.lineWidth = 2;
+    const cx = W / 2, cy = H * 0.45;
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2 + performance.now() / 300;
+      const r1 = W * 0.42, r2 = W * 0.75;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1 * 0.7);
+      ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2 * 0.7);
+      ctx.stroke();
+    }
+  }
+
+  function render() {
     pal = palette(dayPhase());
     const ph = dayPhase();
 
@@ -554,16 +735,17 @@
 
     const baseIdx = Math.floor(position / SEG_LEN);
     const basePct = (position % SEG_LEN) / SEG_LEN;
-    const camY = CAM_H + lerp(findSegment(position + PLAYER_Z).p1y, findSegment(position + PLAYER_Z).p2y, basePct);
+    const pSeg = findSegment(position + PLAYER_Z);
+    const camY = CAM_H + lerp(pSeg.p1y, pSeg.p2y, basePct);
 
     let maxY = H;
     let x = 0;
-    let dx = -(segments[baseIdx].curve * basePct);
+    let dx = -(segments[Math.min(baseIdx, segments.length - 1)].curve * basePct);
 
     const carsBySeg = new Map();
     for (const c of cars) {
       const idx = Math.floor(c.z / SEG_LEN);
-      if (idx >= baseIdx && idx < baseIdx + DRAW_DIST) {
+      if (idx >= baseIdx && idx < baseIdx + drawDist()) {
         if (!carsBySeg.has(idx)) carsBySeg.set(idx, []);
         carsBySeg.get(idx).push(c);
       }
@@ -571,13 +753,13 @@
     const nitrosBySeg = new Map();
     for (const n of nitros) {
       const idx = Math.floor(n.z / SEG_LEN);
-      if (idx >= baseIdx && idx < baseIdx + DRAW_DIST) {
+      if (idx >= baseIdx && idx < baseIdx + drawDist()) {
         if (!nitrosBySeg.has(idx)) nitrosBySeg.set(idx, []);
         nitrosBySeg.get(idx).push(n);
       }
     }
 
-    for (let n = 0; n < DRAW_DIST; n++) {
+    for (let n = 0; n < drawDist(); n++) {
       const seg = segments[baseIdx + n];
       if (!seg) break;
       seg.clip = maxY;
@@ -591,14 +773,9 @@
       x += dx;
       dx += seg.curve;
 
-      const fog = Math.pow(1 - Math.exp(-Math.pow(n / DRAW_DIST * 3.5, 2)), 1);
-
-      if (p1.z - position < CAM_DEPTH * 40 || p2.sy >= maxY) {
-        continue;
-      }
+      if (p1.z - position < CAM_DEPTH * 40 || p2.sy >= maxY) continue;
 
       const alt = Math.floor(seg.index / 3) % 2;
-      const grassW = W * 2;
 
       ctx.fillStyle = alt ? pal.grassS : pal.grass2S;
       ctx.fillRect(0, p2.sy, W, p1.sy - p2.sy + 1);
@@ -629,20 +806,30 @@
       ctx.closePath();
       ctx.fill();
 
-      const l1 = p1.sw / 24, l2 = p2.sw / 24;
-      ctx.fillStyle = alt ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.1)";
-      for (const lane of [-1 / 3, 1 / 3]) {
+      if (mode === "twoway" && seg.index % 30 < 15) {
+        ctx.strokeStyle = "rgba(255,220,80,0.9)";
+        ctx.lineWidth = Math.max(1, p1.sw / 40);
         ctx.beginPath();
-        ctx.moveTo(p1.sx + lane * p1.sw - l1, p1.sy);
-        ctx.lineTo(p1.sx + lane * p1.sw + l1, p1.sy);
-        ctx.lineTo(p2.sx + lane * p2.sw + l2, p2.sy);
-        ctx.lineTo(p2.sx + lane * p2.sw - l2, p2.sy);
-        ctx.closePath();
-        ctx.fill();
+        ctx.moveTo(p1.sx - p1.sw / 3, p1.sy);
+        ctx.lineTo(p2.sx - p2.sw / 3, p2.sy);
+        ctx.stroke();
+      } else {
+        const l1 = p1.sw / 24, l2 = p2.sw / 24;
+        ctx.fillStyle = alt ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.1)";
+        for (const lane of [-1 / 3, 1 / 3]) {
+          ctx.beginPath();
+          ctx.moveTo(p1.sx + lane * p1.sw - l1, p1.sy);
+          ctx.lineTo(p1.sx + lane * p1.sw + l1, p1.sy);
+          ctx.lineTo(p2.sx + lane * p2.sw + l2, p2.sy);
+          ctx.lineTo(p2.sx + lane * p2.sw - l2, p2.sy);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
 
-      if (Math.abs(fog) > 0.01) {
-        ctx.fillStyle = `rgba(${fogR | 0},${fogG | 0},${fogB | 0},${clamp(fog, 0, 1)})`;
+      const fog = 1 - Math.exp(-Math.pow(n / drawDist() * 3.5, 2));
+      if (fog > 0.01) {
+        ctx.fillStyle = "rgba(" + (fogR | 0) + "," + (fogG | 0) + "," + (fogB | 0) + "," + clamp(fog, 0, 1) + ")";
         ctx.fillRect(0, p2.sy, W, p1.sy - p2.sy + 1);
       }
 
@@ -651,13 +838,11 @@
 
     const dark = pal.dark;
 
-    for (let n = DRAW_DIST - 1; n >= 0; n--) {
+    for (let n = drawDist() - 1; n >= 0; n--) {
       const idx = baseIdx + n;
       const seg = segments[idx];
       if (!seg) continue;
-      const pct = 0;
-      const gy = idx * SEG_LEN;
-      const p1 = { z: gy, wx: 0, wy: seg.p1y };
+      const p1 = { z: idx * SEG_LEN, wx: 0, wy: seg.p1y };
       project(p1, playerX * ROAD_W, camY, position);
       if (p1.z - position < CAM_DEPTH * 40) continue;
       const scale = p1.scale;
@@ -682,8 +867,7 @@
           const th = tw * 2.4;
           ctx.fillStyle = "#4a3524";
           ctx.fillRect(tx - tw * 0.12, p1.sy - th * 0.3, tw * 0.24, th * 0.3);
-          const leaf = dark > 0.5 ? `rgba(${18 + 10 * (1 - dark)},${52 + 20 * (1 - dark)},${26 + 10 * (1 - dark)},1)` : "#2d6b34";
-          ctx.fillStyle = leaf;
+          ctx.fillStyle = dark > 0.5 ? "#123018" : "#2d6b34";
           ctx.beginPath();
           ctx.moveTo(tx, p1.sy - th);
           ctx.lineTo(tx - tw * 0.55, p1.sy - th * 0.34);
@@ -703,7 +887,7 @@
             ctx.beginPath();
             ctx.rect(0, 0, W, Math.max(seg.clip, 0));
             ctx.clip();
-            drawCar(cx, p1.sy, cw, cw * 1.5, c.color, dark, c.truck, dark > 0.45);
+            drawCar(cx, p1.sy, cw, cw * 1.5, c.color, dark, c.truck, dark > 0.45, c.oncoming);
             ctx.restore();
           }
         }
@@ -717,7 +901,7 @@
           if (nw > 1.5 && p1.sy < seg.clip + 4) {
             const nh = nw * 1.7;
             const glow = 0.6 + Math.sin(performance.now() / 120) * 0.3;
-            ctx.fillStyle = `rgba(80,200,255,${0.25 * glow})`;
+            ctx.fillStyle = "rgba(80,200,255," + 0.25 * glow + ")";
             ctx.beginPath();
             ctx.arc(nx, p1.sy - nh / 2, nw * 1.1, 0, Math.PI * 2);
             ctx.fill();
@@ -734,63 +918,60 @@
     }
 
     if (dark > 0.2) {
-      ctx.fillStyle = `rgba(4,6,18,${(dark - 0.2) * 0.4})`;
+      ctx.fillStyle = "rgba(4,6,18," + ((dark - 0.2) * 0.4) + ")";
       ctx.fillRect(0, 0, W, H);
     }
 
-    drawPlayerBike(dt);
+    if (state === "play") drawSpeedLines();
+    drawPlayerBike();
 
     for (const p of popups) {
-      ctx.font = `bold ${Math.round(H * 0.032)}px "Trebuchet MS", sans-serif`;
+      ctx.font = "bold " + Math.round(H * 0.032) + 'px "Trebuchet MS", sans-serif';
       ctx.textAlign = "center";
-      ctx.fillStyle = `rgba(255,176,58,${clamp(p.life, 0, 1)})`;
-      ctx.strokeStyle = `rgba(20,20,30,${clamp(p.life, 0, 1)})`;
+      ctx.globalAlpha = clamp(p.life, 0, 1);
+      ctx.fillStyle = p.color;
+      ctx.strokeStyle = "rgba(20,20,30,0.9)";
       ctx.lineWidth = 4;
       ctx.strokeText(p.text, p.x, p.y);
       ctx.fillText(p.text, p.x, p.y);
+      ctx.globalAlpha = 1;
     }
 
     ctx.restore();
   }
 
   function loop(now) {
-    if (state !== "play") return;
     const dt = Math.min((now - lastTime) / 1000, 0.05);
     lastTime = now;
     update(dt);
-    if (state !== "play") { render(dt); return; }
-    render(dt);
+    render();
     requestAnimationFrame(loop);
   }
 
-  function startGame() {
-    reset();
-    state = "play";
-    overlay.classList.remove("visible");
-    initAudio();
-    lastTime = performance.now();
-    requestAnimationFrame(loop);
+  function bindHold(el, on, off) {
+    el.addEventListener("pointerdown", e => { e.preventDefault(); on(); });
+    el.addEventListener("pointerup", e => { e.preventDefault(); off(); });
+    el.addEventListener("pointercancel", off);
+    el.addEventListener("pointerleave", off);
   }
 
-  btnStart.addEventListener("click", startGame);
-
-  btnBrake.addEventListener("pointerdown", e => { e.preventDefault(); braking = true; });
-  btnBrake.addEventListener("pointerup", e => { e.preventDefault(); braking = false; });
-  btnBrake.addEventListener("pointercancel", () => { braking = false; });
-  btnBrake.addEventListener("pointerleave", () => { braking = false; });
+  bindHold(btnBrake, () => braking = true, () => braking = false);
+  bindHold(btnNitro, () => boosting = true, () => boosting = false);
+  bindHold(btnWheelie, () => wheelieHeld = true, () => wheelieHeld = false);
+  bindHold(btnLeft, () => steer = -1, () => { if (steer < 0) steer = 0; });
+  bindHold(btnRight, () => steer = 1, () => { if (steer > 0) steer = 0; });
 
   let dragId = null;
   let dragStartX = 0;
   let dragBase = 0;
-
   canvas.addEventListener("pointerdown", e => {
-    if (state !== "play") return;
+    if (state !== "play" || settings.steer !== "drag") return;
     dragId = e.pointerId;
     dragStartX = e.clientX;
     dragBase = playerX;
   });
   canvas.addEventListener("pointermove", e => {
-    if (state !== "play" || e.pointerId !== dragId) return;
+    if (state !== "play" || e.pointerId !== dragId || settings.steer !== "drag") return;
     const target = dragBase + (e.clientX - dragStartX) / (W * 0.45);
     steer = clamp((target - playerX) * 3, -1, 1);
   });
@@ -807,21 +988,119 @@
     if (e.key === "ArrowRight" || e.key === "d") steer = 1;
     if (e.key === "ArrowDown" || e.key === "s") braking = true;
     if (e.key === "Shift") boosting = true;
-    if (e.key === " " && state !== "play") startGame();
+    if (e.key === "w") wheelieHeld = true;
+    if (e.key === " " && state !== "play") startGame("endless");
   });
   window.addEventListener("keyup", e => {
     if ((e.key === "ArrowLeft" || e.key === "a") && steer < 0) steer = 0;
     if ((e.key === "ArrowRight" || e.key === "d") && steer > 0) steer = 0;
     if (e.key === "ArrowDown" || e.key === "s") braking = false;
     if (e.key === "Shift") boosting = false;
+    if (e.key === "w") wheelieHeld = false;
+  });
+
+  $("btn-endless").addEventListener("click", () => startGame("endless"));
+  $("btn-time").addEventListener("click", () => startGame("time"));
+  $("btn-twoway").addEventListener("click", () => startGame("twoway"));
+  $("btn-retry").addEventListener("click", () => startGame(mode));
+  $("btn-menu").addEventListener("click", toMenu);
+
+  $("btn-garage").addEventListener("click", () => {
+    state = "garage";
+    buildGarage();
+    showScreen("garage");
+  });
+  $("btn-garage-back").addEventListener("click", () => {
+    state = "menu";
+    showScreen("menu");
+  });
+  $("btn-settings").addEventListener("click", () => {
+    state = "settings";
+    refreshSettings();
+    showScreen("settings");
+  });
+  $("btn-settings-back").addEventListener("click", () => {
+    state = "menu";
+    showScreen("menu");
+  });
+
+  function buildGarage() {
+    bikeList.innerHTML = "";
+    for (const b of BIKES) {
+      const card = document.createElement("div");
+      card.className = "bike-card" + (b.id === bikeId ? " selected" : "");
+      const isOwned = owned.indexOf(b.id) >= 0;
+      const btn = document.createElement("button");
+      btn.className = "bike-btn" + (isOwned ? " owned" : "");
+      if (b.id === bikeId) {
+        btn.textContent = "SELECTED";
+        btn.disabled = true;
+      } else if (isOwned) {
+        btn.textContent = "SELECT";
+      } else {
+        btn.textContent = "BUY - " + b.price;
+        btn.disabled = cash < b.price;
+      }
+      btn.addEventListener("click", () => {
+        if (isOwned) {
+          bikeId = b.id;
+          store("nr-bike", bikeId);
+        } else if (cash >= b.price) {
+          cash -= b.price;
+          owned.push(b.id);
+          store("nr-cash", String(cash));
+          store("nr-owned", owned.join(","));
+          bikeId = b.id;
+          store("nr-bike", bikeId);
+        }
+        buildGarage();
+      });
+      const statBar = (label, val) =>
+        '<div class="stat-line"><small>' + label + '</small>' +
+        '<div class="stat-track"><div class="stat-val" style="width:' + Math.round(val * 100 / 1.5) + '%"></div></div></div>';
+      card.innerHTML =
+        '<div class="bike-head">' +
+        '<span class="bike-name"><span class="bike-dot" style="background:' + b.color + '"></span>' + b.name + '</span>' +
+        '</div>' +
+        '<div class="bike-stats">' +
+        statBar("TOP SPEED", b.top) +
+        statBar("ACCEL", b.accel) +
+        statBar("GRIP", b.grip) +
+        '</div>';
+      card.appendChild(btn);
+      bikeList.appendChild(card);
+    }
+  }
+
+  function refreshSettings() {
+    $("tg-sound").textContent = settings.sound ? "ON" : "OFF";
+    $("tg-steer").textContent = settings.steer === "drag" ? "DRAG" : "BUTTONS";
+    $("tg-gfx").textContent = settings.gfx === "high" ? "HIGH" : "LOW";
+  }
+
+  $("tg-sound").addEventListener("click", () => {
+    settings.sound = !settings.sound;
+    store("nr-sound", settings.sound ? "on" : "off");
+    refreshSettings();
+    if (!settings.sound && engineGain) engineGain.gain.value = 0;
+  });
+  $("tg-steer").addEventListener("click", () => {
+    settings.steer = settings.steer === "drag" ? "buttons" : "drag";
+    store("nr-steer", settings.steer);
+    refreshSettings();
+  });
+  $("tg-gfx").addEventListener("click", () => {
+    settings.gfx = settings.gfx === "high" ? "low" : "high";
+    store("nr-gfx", settings.gfx);
+    refreshSettings();
   });
 
   let audioCtx = null;
   let engineOsc = null;
   let engineGain = null;
-  let engineFilter = null;
 
   function initAudio() {
+    if (!settings.sound) return;
     if (audioCtx) { if (audioCtx.state === "suspended") audioCtx.resume(); return; }
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -829,12 +1108,12 @@
       audioCtx = new AC();
       engineOsc = audioCtx.createOscillator();
       engineOsc.type = "sawtooth";
-      engineFilter = audioCtx.createBiquadFilter();
-      engineFilter.type = "lowpass";
-      engineFilter.frequency.value = 320;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 320;
       engineGain = audioCtx.createGain();
       engineGain.gain.value = 0;
-      engineOsc.connect(engineFilter).connect(engineGain).connect(audioCtx.destination);
+      engineOsc.connect(filter).connect(engineGain).connect(audioCtx.destination);
       engineOsc.start();
     } catch (err) {
       audioCtx = null;
@@ -842,7 +1121,7 @@
   }
 
   function playCrash() {
-    if (!audioCtx) return;
+    if (!audioCtx || !settings.sound) return;
     try {
       const dur = 0.45;
       const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * dur, audioCtx.sampleRate);
@@ -856,18 +1135,31 @@
       g.gain.value = 0.35;
       src.connect(g).connect(audioCtx.destination);
       src.start();
-      engineGain.gain.value = 0;
+    } catch (err) {}
+  }
+
+  function playDing() {
+    if (!audioCtx || !settings.sound) return;
+    try {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 880;
+      g.gain.setValueAtTime(0.12, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
+      osc.connect(g).connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.25);
     } catch (err) {}
   }
 
   setInterval(() => {
-    if (state !== "play" || !audioCtx || !engineGain) return;
+    if (state !== "play" || !audioCtx || !engineGain || !settings.sound) return;
     const f = speed / MAX_SPEED;
     engineOsc.frequency.value = 46 + f * 95 + (boosting && nitro > 0 ? 26 : 0);
     engineGain.gain.value = 0.035 + f * 0.03;
   }, 90);
 
-  reset();
-  pal = palette(dayPhase());
-  render(0);
+  toMenu();
+  requestAnimationFrame(now => { lastTime = now; loop(now); });
 })();
